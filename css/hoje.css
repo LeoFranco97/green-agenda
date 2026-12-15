@@ -625,6 +625,38 @@ button.feed-status::after {
   gap: 6px;
 }
 
+/* ---- Serviço sem equipe (GRUPO-DEZ-2026, seção 6, ponto 7) ---- */
+
+/* Equipe vazia não é quem agendou. No lugar do avatar entra um círculo de
+   contorno tracejado, sem foto e sem iniciais; na linha da equipe, o mesmo
+   tracejado com o texto "Sem equipe". O tracejado é a forma do que ainda falta
+   definir (o mesmo código do bloco tentativo da grade); a cor é neutra, porque
+   serviço sem equipe é pendência de despacho, não erro. Vale nas três vistas
+   de Hoje, no Quadro (que usa este cartão) e na rota de Carros. */
+.feed-sem-equipe {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  width: 32px;
+  height: 32px;
+  border: 1.5px dashed var(--borda-forte);
+  border-radius: var(--r-pill);
+  background: transparent;
+  color: var(--texto-3);
+}
+.feed-item-sem-equipe {
+  align-self: flex-start;
+  align-items: center;
+  min-height: 20px;
+  padding: 0 8px;
+  border: 1px dashed var(--borda-forte);
+  border-radius: var(--r-pill);
+  color: var(--texto-2);
+  font-weight: 400;
+  white-space: nowrap;
+}
+
 /* ---- As duas faixas: "Você foi marcado" e "Fechar o dia" ---- */
 
 /* Mesma construção das faixas da gerência (fundo suave e fio de 3 px à

@@ -613,7 +613,7 @@ function faixaCienteHTML(a, u) {
   if (!u || !regras.statusAtivo(a.status) || a.data < util.hojeISO()) return '';
   const eu = dados.cientesDe(a).find((p) => p.usuarioId === u.id);
   if (!eu || eu.ciente) return '';
-  const autor = a.criadoPor ? nomeCurto(a.criadoPor) : '';
+  const autor = textoAgendadoPor(a, { soNome: true });
   return '<section class="registrar-ciente" aria-label="Dar ciente">' +
     '<div class="registrar-ciente-texto"><strong>' + esc(autor ? autor + ' marcou você neste serviço' : 'Você foi marcado neste serviço') + '</strong>' +
     '<span>Toque em Ciente para avisar que viu.</span></div>' +
@@ -1023,6 +1023,40 @@ function podeVerServico(a, u) {
 }
 
 /**
+ * O texto de "agendado por" de um serviço, num lugar só, para cartão, ficha e conferência dizerem a mesma coisa
+ * (GRUPO-DEZ-2026 6.3). Quem agendou é, nesta ordem:
+ * 1. `a.autorTexto`, o nome que veio na mensagem do grupo quando o remetente é uma conta compartilhada ou alguém que
+ *    não está no cadastro ("Natal Green Decor"), ou a assinatura que não casou com ninguém;
+ * 2. a pessoa de `a.criadoPor`, pelo nome curto.
+ * Quem colou a mensagem nunca aparece aqui: fica só na auditoria ("Colado por ...").
+ * @param {object} a o agendamento, ou os campos de um candidato (lê `autorTexto`, `criadoPor`, `responsaveis`,
+ *   `equipeId` e `responsavelTexto`)
+ * @param {{soNome?:boolean, foraDaEquipe?:boolean}} [opcoes] `soNome` devolve só o nome ("Herti"), sem o "agendado por";
+ *   `foraDaEquipe` devolve '' quando quem agendou também vai ao serviço, que é como os cartões usam: a linha só
+ *   aparece no despacho, quando quem agenda não executa (GRUPO-DEZ-2026 1.3)
+ * @returns {string} "agendado por Herti", "agendado por Natal Green Decor", ou '' quando não se sabe quem agendou.
+ *   O texto volta cru: quem põe no HTML escapa.
+ */
+export function textoAgendadoPor(a, opcoes = {}) {
+  if (!a) return '';
+  const escrito = String(a.autorTexto || '').trim();
+  const criador = !escrito && a.criadoPor ? dados.usuarioPorId(a.criadoPor) : null;
+  const nome = escrito || (criador ? nomeCurtoDe(criador.nome) : '');
+  if (!nome) return '';
+  if (opcoes.foraDaEquipe) {
+    const chave = (t) => util.normalizar(t).trim();
+    const equipe = dados.equipeDoServico(a);
+    /* O nome escrito também pode ser de alguém da equipe (a assinatura antiga, guardada em texto): aí não é despacho. */
+    const escritos = escrito ? dados.usuariosPorNomeOuApelido(escrito) : [];
+    const naEquipe = criador
+      ? equipe.includes(criador.id)
+      : pedacosSemCadastro(a.responsavelTexto).some((t) => chave(t) === chave(escrito)) || (escritos.length === 1 && equipe.includes(escritos[0].id));
+    if (naEquipe) return '';
+  }
+  return opcoes.soNome ? nome : 'agendado por ' + nome;
+}
+
+/**
  * O quando e o período de um candidato, coerentes entre si (esquema 6). Tela nova manda `quando` e ele vence; tela
  * antiga manda só `periodo`, e o quando que já estava gravado continua enquanto combinar com ele ("primeiro horário"
  * é manhã, "depois das" é hora). Um "depois das" que recebeu hora exata numa tela antiga vira hora marcada.
@@ -1150,7 +1184,9 @@ function gravarNovo(c, u, tipo, opcoes) {
      perfil campo não tem a capacidade de confirmar depois (DIRECAO-2 2.5 e 6.2). O despacho continua aguardando. */
   const statusInicial = opcoes.status || (ehDespacho(c.origem) ? 'aguardando_conf' : 'confirmado');
   const doc = Object.assign({}, c, {
-    status: statusInicial, checklist: checklistDoTipo(tipo), criadoPor: c.criadoPor || u.id,
+    /* Mensagem colada de uma conta compartilhada ou de quem não está no cadastro: quem agendou fica em `autorTexto`
+       e `criadoPor` nasce nulo; quem colou vai só para a auditoria (GRUPO-DEZ-2026 6.3). */
+    status: statusInicial, checklist: checklistDoTipo(tipo), criadoPor: c.criadoPor || (opcoes.autorDeFora && c.autorTexto ? null : u.id),
     justificativaConflito: opcoes.modo === 'justificar' ? String(opcoes.justificativa).trim() : null,
     liberacao: opcoes.modo === 'pedir' ? novaLiberacao(u, opcoes.pedido) : null,
     /* O registro colado do grupo já nasce no status que a mensagem trazia; o "não realizado" vem com o motivo
@@ -1256,8 +1292,10 @@ function marcarPresencaDeLoja(a, tipo) {
  * @param {object} candidato campos de 4.8 mais os da v3 (origem, periodo, tipoLivre, clienteNome, localTexto, veiculoTexto)
  *   e os do esquema 6 (quando, paradas, carona e depoisDeId)
  * @param {{id?:string|null, justificativa?:string|null, pedirLiberacao?:string|null, regenerarChecklist?:boolean,
- *   status?:string|null, acaoAuditoria?:string|null, motivoAuditoria?:string|null}} [opcoes] pedirLiberacao é o texto do pedido;
- *   status e acaoAuditoria só valem na criação; motivoAuditoria vale também na edição ("Data corrigida")
+ *   status?:string|null, acaoAuditoria?:string|null, motivoAuditoria?:string|null, autorDeFora?:boolean}} [opcoes] pedirLiberacao é o texto do pedido;
+ *   status e acaoAuditoria só valem na criação; motivoAuditoria vale também na edição ("Data corrigida"); autorDeFora
+ *   (só na criação, usado pela mensagem colada) deixa `criadoPor` nulo quando o candidato traz `autorTexto` e nenhum
+ *   `criadoPor`, em vez de pôr quem está gravando
  * @returns {{ok:boolean, agendamento?:object, erros?:{campo:string, mensagem:string}[], conflitos?:object[], avisos?:string[]}}
  *   `avisos` traz o que foi gravado com ressalva (a sequência na rota que não coube)
  */
@@ -1319,7 +1357,7 @@ export function salvarServico(candidato, opcoes = {}) {
     modo: decisao.modo, justificativa: opcoes.justificativa || '', pedido: opcoes.pedirLiberacao || '', conflitos,
     regenerarChecklist: !!opcoes.regenerarChecklist, status: opcoes.status || null,
     acaoAuditoria: opcoes.acaoAuditoria || null, motivoAuditoria: opcoes.motivoAuditoria || null,
-    motivoNaoRealizado: opcoes.motivoNaoRealizado || null
+    motivoNaoRealizado: opcoes.motivoNaoRealizado || null, autorDeFora: !!opcoes.autorDeFora
   };
   let gravado = original ? gravarEdicao(original, c, u, tipo, extras) : gravarNovo(c, u, tipo, extras);
   /* Edição que não mudou nada devolve o próprio original: aí não há o que marcar de novo. */
@@ -4510,7 +4548,7 @@ function redirecionarParaRegistrar(ctx) {
 function contextoDaMensagem(a) {
   /* A linha Equipe (GRUPO-DEZ-2026, seção 5, item 4): quem vai, com o nome que o leitor casa de volta, mais quem só
      existe em texto. Quem agendou não entra por ter agendado: no despacho ele não está na equipe. Sem equipe nenhuma
-     a linha sai vazia, e só o registro que veio do grupo mantém a assinatura que trazia. */
+     a linha sai vazia; `autorTexto` é quem agendou (o remetente da mensagem colada), nunca quem vai. */
   const equipe = dados.equipeDoServico(a).map((id) => dados.nomeNaEquipe(id)).filter(Boolean)
     .concat(pedacosSemCadastro(a.responsavelTexto));
   const carona = dados.carroDaCarona(a);
@@ -4521,7 +4559,7 @@ function contextoDaMensagem(a) {
     nomeCarona: carona ? String(carona.apelido || carona.nome || '') : '',
     local: dados.localDe(a),
     equipe,
-    assinatura: equipe.length ? '' : String(a.autorTexto || ''),
+    assinatura: '',
     statusSimples: mapaStatusSimples()
   };
 }
@@ -4543,10 +4581,16 @@ export async function copiarParaGrupo(id) {
   return true;
 }
 
-/** Contexto de lerMensagens: tudo que o analisador precisa saber, sem ele importar dados.js. */
-function contextoDaLeitura(u) {
+/**
+ * Contexto de lerMensagens: tudo que o analisador precisa saber, sem ele importar dados.js.
+ * @param {object} u quem está com o app na mão
+ * @param {boolean} [escrita] o texto foi digitado por `u` em "Escrever como no grupo": aí ele é quem escreveu (o "eu"
+ *   e quem agendou). Texto colado do grupo não tem essa marca: quem cola não é quem escreveu.
+ */
+function contextoDaLeitura(u, escrita) {
   return {
     hoje: util.hojeISO(),
+    escrita: !!escrita,
     tipos: dados.tiposAtivos(),
     veiculos: dados.veiculosAtivos(),
     /* Com as contas compartilhadas juntas (DIRECAO-3 6.2): sem elas "Rafa" casaria sozinho com a Rafaela e a
@@ -4602,9 +4646,12 @@ function itemDaLeitura(r) {
     suposicoes: (r.suposicoes || []).slice(),
     clienteSugerido: r.clienteSugerido || null,
     assinatura: r.assinatura || '',
+    /* De onde saiu quem agendou, e o autor como o leitor entregou, para o seletor da edição poder voltar a ele. */
+    remetente: r.remetente || '', autorDe: r.autorDe || '', autorDeLido: r.autorDeLido || r.autorDe || '',
+    autorLido: r.autorLido || { criadoPor: campos.criadoPor || null, autorTexto: String(campos.autorTexto || '') },
     confianca: r.confianca || 'alta',
     ambiguos: (r.ambiguos || []).map((x) => ({ pedaco: x.pedaco, candidatos: (x.candidatos || []).slice(), escolhido: '', resolvido: false })),
-    vincular: false, usar: true, motivo: '', editando: false
+    vincular: false, usar: true, motivo: '', editando: false, statusMexido: !!r.statusMexido
   };
 }
 
@@ -4716,15 +4763,40 @@ function linhaConferenciaHTML(rotulo, valor, tom) {
     '<span class="conferencia-valor">' + esc(valor) + '</span></div>';
 }
 
-/* "Ryan, assinado por Rafa": quem cola confere quem assinou antes de gravar. A assinatura casada com usuário
-   (Dani para Daniela) também aparece, porque é a prova de que o casamento foi o certo. */
-function quemRegistrouConferencia(usuario, item) {
-  const quem = usuario ? nomeCurtoDe(usuario.nome) : 'você';
-  /* Equipe lida do campo Equipe ou das menções não é assinatura: quem está ali vai ao serviço, não assinou a mensagem. */
-  const deEquipe = item.equipeLidaDe === 'equipe' || item.equipeLidaDe === 'mencoes';
-  const assinado = String((item.campos && item.campos.autorTexto) || (deEquipe ? '' : item.assinatura) || '').trim();
-  if (!assinado || util.normalizar(assinado) === util.normalizar(quem)) return quem;
-  return quem + ', assinado por ' + assinado;
+/* De onde saiu quem agendou, dito ao lado do nome: quem cola confere antes de gravar. */
+const FONTE_AUTOR = {
+  remetente: 'remetente da mensagem',
+  remetente_anterior: 'mesmo remetente da mensagem anterior',
+  assinatura: 'assinou a mensagem',
+  quem_cola: 'a mensagem veio sem remetente',
+  escolhido: 'escolhido por você'
+};
+
+/**
+ * A linha "Quem agendou" do cartão: o mesmo nome que os cartões da agenda vão mostrar (textoAgendadoPor), com a origem
+ * ao lado. "Natal Green Decor, remetente da mensagem"; "Herti, remetente da mensagem"; "você, a mensagem veio sem
+ * remetente". Quem colou não aparece como autor: fica na auditoria.
+ */
+function quemAgendouConferencia(item) {
+  const campos = item.campos || {};
+  const u = usuarioAtual();
+  const nome = textoAgendadoPor(campos, { soNome: true });
+  const quem = !campos.autorTexto && u && campos.criadoPor === u.id ? 'você' : nome;
+  const fonte = FONTE_AUTOR[item.autorDe] || '';
+  if (!quem) return 'não identificado';
+  return fonte ? quem + ', ' + fonte : quem;
+}
+
+/** O seletor de "Quem agendou" na edição: o autor como veio na mensagem, ou uma pessoa do cadastro (o nome do contato pode não casar com ninguém). */
+function autorConferenciaHTML(item, indice) {
+  const lido = item.autorLido || { criadoPor: null, autorTexto: '' };
+  const pessoaLida = lido.criadoPor ? dados.usuarioPorId(lido.criadoPor) : null;
+  const rotuloLido = lido.autorTexto ? lido.autorTexto + ' (como veio na mensagem)' : pessoaLida ? pessoaLida.nome + ' (como o app leu)' : 'Não identificado';
+  const opcoes = [{ valor: '', rotulo: rotuloLido }]
+    .concat(dados.usuariosAtivos().filter((p) => !p.contaCompartilhada && p.id !== lido.criadoPor).map((p) => ({ valor: p.id, rotulo: p.nome })));
+  const campos = item.campos;
+  const valor = item.autorDe === 'escolhido' ? (campos.criadoPor || '') : '';
+  return selecaoConferenciaHTML('Quem agendou', 'conf-autor', indice, opcoes, valor);
 }
 
 /** Um campo de seleção da conferência, com rótulo próprio e o índice do cartão no dataset. */
@@ -4805,7 +4877,7 @@ function paradasConferenciaHTML(campos, indice) {
     '<button type="button" class="registrar-mais-link" data-acao="conf-parada-mais" data-indice="' + indice + '">' + icone('mais', 16) + '<span>Mais um local</span></button></div>';
 }
 
-function edicaoConferenciaHTML(item, indice) {
+function edicaoConferenciaHTML(item, indice, estado) {
   const campos = item.campos;
   const frota = dados.veiculosAtivos();
   const carros = [{ valor: '', rotulo: String(campos.veiculoTexto || '').trim() ? campos.veiculoTexto + ' (fora da frota)' : 'Sem carro' }]
@@ -4824,14 +4896,53 @@ function edicaoConferenciaHTML(item, indice) {
     paradasConferenciaHTML(campos, indice) +
     selecaoConferenciaHTML(ponte.ROTULOS.veiculo, 'conf-carro', indice, carros, valorCarroConferencia(campos)) +
     '<div class="campo conferencia-campo"><span class="campo-rotulo">' + esc(ponte.ROTULOS.equipe) + '</span>' + quemConferenciaHTML(campos, indice, true) + '</div>' +
-    selecaoConferenciaHTML(ponte.ROTULOS.status, 'conf-status', indice, STATUS_CONFERENCIA, campos.status) +
+    selecaoConferenciaHTML(ponte.ROTULOS.status, 'conf-status', indice, STATUS_CONFERENCIA, statusDaConferencia(estado, item)) +
+    autorConferenciaHTML(item, indice) +
     '</div>';
 }
 
+/* ---- Mensagem antiga: serviço de dia que já passou (GRUPO-DEZ-2026 6.5) ---- */
+
+/**
+ * Serviço lido com data anterior a hoje e ainda aberto na mensagem (A realizar ou Em andamento). No grupo quase ninguém
+ * fecha o status, então mensagem antiga colada entraria aberta e encheria a faixa "Fechar o dia". Status escolhido à
+ * mão na edição do cartão fica como a pessoa escolheu.
+ */
+function ehPassadoAberto(item) {
+  const campos = item.campos || {};
+  return !item.statusMexido && !!campos.data && campos.data < util.hojeISO() && (campos.status === 'confirmado' || campos.status === 'em_andamento');
+}
+
+/** Os serviços marcados para gravar que são de dias passados e vieram abertos. */
+const passadosDaConferencia = (estado) => (estado.itens || []).filter((x) => x.usar && ehPassadoAberto(x));
+
+/** O status com que o cartão vai ser gravado: concluído quando o dia já passou e a opção do topo está marcada; senão, o da mensagem. */
+function statusDaConferencia(estado, item) {
+  return estado && estado.concluirPassados !== false && ehPassadoAberto(item) ? 'concluido' : item.campos.status;
+}
+
+/** A opção do topo da conferência, marcada por padrão: "N serviços são de dias que já passaram: gravar como concluídos". */
+function passadosConferenciaHTML(estado) {
+  const n = passadosDaConferencia(estado).length;
+  if (!n) return '';
+  const marcado = estado.concluirPassados !== false;
+  const texto = n === 1
+    ? '1 serviço é de um dia que já passou: gravar como concluído'
+    : n + ' serviços são de dias que já passaram: gravar como concluídos';
+  return '<div class="conferencia-passados">' +
+    '<label class="marcar"><input type="checkbox" data-campo="conf-concluir-passados"' + (marcado ? ' checked' : '') + '>' +
+    '<span class="caixa-marcar" aria-hidden="true">' + icone('check', 16) + '</span>' +
+    '<span>' + esc(texto) + '</span></label>' +
+    '<p class="conferencia-passados-nota">' + esc(marcado
+      ? 'Desmarcando, entram como estão na mensagem.'
+      : (n === 1 ? 'Entra como está na mensagem.' : 'Entram como estão na mensagem.')) + '</p></div>';
+}
+
 /** O cartão lido, com os rótulos e a ordem do modelo do grupo: Data, Cliente, Tipo de serviço, Local, Veículo, Equipe e Status. */
-function leituraConferenciaHTML(item, indice) {
+function leituraConferenciaHTML(item, indice, estado) {
   const campos = item.campos;
-  const usuario = campos.criadoPor ? dados.usuarioPorId(campos.criadoPor) : null;
+  const status = statusDaConferencia(estado, item);
+  const textoStatus = dados.rotuloSimples(status) + (status !== campos.status ? ', o dia já passou (na mensagem: ' + dados.rotuloSimples(campos.status) + ')' : '');
   const semCarro = !carroDaConferencia(campos) && !String(campos.veiculoTexto || '').trim();
   const temEquipe = (campos.responsaveis || []).length || pedacosSemCadastro(campos.responsavelTexto).length;
   const fonte = temEquipe && FONTE_EQUIPE[item.equipeLidaDe] ? '<span class="conferencia-fonte">' + esc(FONTE_EQUIPE[item.equipeLidaDe]) + '</span>' : '';
@@ -4845,12 +4956,12 @@ function leituraConferenciaHTML(item, indice) {
     linhaConferenciaHTML(ponte.ROTULOS.veiculo, semCarro ? 'vazio' : veiculoDaConferencia(campos)),
     '<div class="conferencia-linha"><span class="conferencia-rotulo">' + esc(ponte.ROTULOS.equipe) + '</span>' +
       '<span class="conferencia-valor conferencia-quem">' + quemConferenciaHTML(campos, indice, false) + fonte + '</span></div>',
-    linhaConferenciaHTML(ponte.ROTULOS.status, dados.rotuloSimples(campos.status)),
-    linhaConferenciaHTML('Quem agendou', quemRegistrouConferencia(usuario, item))
+    linhaConferenciaHTML(ponte.ROTULOS.status, textoStatus),
+    linhaConferenciaHTML('Quem agendou', quemAgendouConferencia(item))
   ].join('') + sequenciaConferenciaHTML(item, indice);
 }
 
-function cartaoConferenciaHTML(item, indice) {
+function cartaoConferenciaHTML(item, indice, estado) {
   const campos = item.campos;
   const vinculo = item.clienteSugerido
     ? '<label class="marcar"><input type="checkbox" data-campo="col-vincular" data-indice="' + indice + '"' + (item.vincular ? ' checked' : '') + '>' +
@@ -4879,7 +4990,7 @@ function cartaoConferenciaHTML(item, indice) {
     '<label class="marcar"><input type="checkbox" data-campo="col-usar" data-indice="' + indice + '"' + (item.usar ? ' checked' : '') + '>' +
     '<span class="caixa-marcar" aria-hidden="true">' + icone('check', 16) + '</span>' +
     '<span>' + esc('Serviço ' + (indice + 1)) + '</span></label>' + tarjaConfiancaHTML(item) + '</div>' +
-    (item.editando ? edicaoConferenciaHTML(item, indice) : leituraConferenciaHTML(item, indice)) +
+    (item.editando ? edicaoConferenciaHTML(item, indice, estado) : leituraConferenciaHTML(item, indice, estado)) +
     ambiguidadeHTML(item, indice) + vinculo + motivo + suposicoes + avisos + acoes + '</div>';
 }
 
@@ -4930,13 +5041,13 @@ function conferenciaHTML(estado) {
   if (!itens.length && !presencas.length) {
     return avisos + ui.estadoVazio({ icone: 'info', titulo: 'Nenhuma mensagem entendida', texto: 'Cole a mensagem inteira do grupo, com o título e a data.' });
   }
-  const lista = itens.length ? '<div class="conferencia">' + itens.map(cartaoConferenciaHTML).join('') + '</div>' : '';
+  const lista = itens.length ? '<div class="conferencia">' + itens.map((item, indice) => cartaoConferenciaHTML(item, indice, estado)).join('') + '</div>' : '';
   const blocoPresencas = presencas.length
     ? '<div class="conferencia-secao">Presenças lidas</div><div class="conferencia">' + presencas.map(cartaoPresencaHTML).join('') + '</div>'
     : '';
   const pendencia = pendenciaConferencia(estado);
   const nota = pendencia ? '<p class="conferencia-aviso">' + icone('alerta', 14) + '<span>' + esc(pendencia) + '</span></p>' : '';
-  return avisos + lista + blocoPresencas + nota;
+  return avisos + passadosConferenciaHTML(estado) + lista + blocoPresencas + nota;
 }
 
 function caixaDeColarHTML(estado) {
@@ -4998,6 +5109,7 @@ function campoConferencia(estado, alvo, evento) {
   const indice = Number(alvo.getAttribute('data-indice'));
   const valor = alvo.type === 'checkbox' ? alvo.checked : alvo.value;
   if (campo === 'col-texto') { estado.texto = alvo.value; return false; }
+  if (campo === 'conf-concluir-passados') { estado.concluirPassados = !!valor; return true; }
   if (campo === 'conf-presenca-usar') {
     const p = estado.presencas[indice];
     if (p) p.usar = !!valor;
@@ -5067,8 +5179,31 @@ function campoConferencia(estado, alvo, evento) {
     }
     case 'conf-status':
       campos.status = String(valor);
+      /* Status escolhido à mão vale como está, mesmo em serviço de dia passado. */
+      item.statusMexido = true;
       if (campos.status !== 'nao_realizado') item.motivo = '';
       return true;
+    case 'conf-autor': {
+      const id = String(valor || '');
+      const lido = item.autorLido || { criadoPor: null, autorTexto: '' };
+      if (!id) {
+        campos.criadoPor = lido.criadoPor || null;
+        campos.autorTexto = lido.autorTexto || '';
+        item.autorDe = item.autorDeLido || '';
+        return true;
+      }
+      campos.criadoPor = id;
+      campos.autorTexto = '';
+      item.autorDe = 'escolhido';
+      /* O "eu" de uma conta compartilhada estava na equipe com o nome da conta: dizer quem escreveu responde quem é. */
+      const aviso = item.remetente ? ponte.avisoEuDeConta(item.remetente) : '';
+      if (aviso && (item.avisos || []).includes(aviso)) {
+        campos.responsavelTexto = pedacosSemCadastro(campos.responsavelTexto).filter((x) => x !== item.remetente).join(', ');
+        campos.responsaveis = unicos((campos.responsaveis || []).concat(id));
+        item.avisos = item.avisos.filter((x) => x !== aviso);
+      }
+      return true;
+    }
     case 'conf-quem-add':
       if (valor) campos.responsaveis = unicos((campos.responsaveis || []).concat(String(valor)));
       return true;
@@ -5095,7 +5230,7 @@ export function abrirColarDoWhatsApp(opcoes = {}) {
   const origemPresenca = opcoes.origem === 'app' ? 'app' : 'whatsapp';
   const estado = {
     texto: String(opcoes.texto || ''), leu: false, itens: [], presencas: [], avisos: [], statusSolto: null,
-    rotuloTexto: opcoes.rotuloTexto || '', origemPresenca
+    rotuloTexto: opcoes.rotuloTexto || '', origemPresenca, concluirPassados: true
   };
   const { el, fechar } = ui.abrirSheet({
     titulo: opcoes.titulo || 'Colar do WhatsApp',
@@ -5109,7 +5244,9 @@ export function abrirColarDoWhatsApp(opcoes = {}) {
     if (rodape) rodape.innerHTML = rodapeColarHTML(estado);
   };
   const ler = () => {
-    const leitura = ponte.lerMensagens(estado.texto, contextoDaLeitura(u));
+    const leitura = ponte.lerMensagens(estado.texto, contextoDaLeitura(u, origemPresenca === 'app'));
+    /* Cada leitura recomeça com a opção dos dias passados marcada (GRUPO-DEZ-2026 6.5). */
+    estado.concluirPassados = true;
     estado.itens = leitura.registros.map(itemDaLeitura);
     estado.presencas = (leitura.presencas || []).map((p) => presencaDaLeitura(p, u));
     estado.avisos = leitura.avisos || [];
@@ -5181,6 +5318,8 @@ export function abrirColarDoWhatsApp(opcoes = {}) {
       if (item) {
         const texto = alvo.getAttribute('data-valor');
         item.campos.responsavelTexto = pedacosSemCadastro(item.campos.responsavelTexto).filter((x) => x !== texto).join(', ');
+        /* Tirar da equipe o nome da conta que escreveu "eu" encerra o aviso que pedia para dizer quem foi. */
+        if (texto === item.remetente) item.avisos = (item.avisos || []).filter((x) => x !== ponte.avisoEuDeConta(item.remetente));
         pintar();
       }
     } else if (acao === 'col-gravar') {
@@ -5229,8 +5368,12 @@ function gravarColados(estado, u, opcoes) {
   /* A origem é a da caixa: o que foi colado do grupo é 'whatsapp' e guarda a mensagem; o que foi digitado em "Escrever
      como no grupo" nasceu no app, é 'app' e não tem mensagem do grupo para guardar. Vale para serviço e presença. */
   const origem = estado.origemPresenca === 'app' ? 'app' : 'whatsapp';
+  const colado = origem === 'whatsapp';
   for (const item of escolhidos) {
     const campos = Object.assign({}, item.campos);
+    /* Serviço de dia que já passou entra concluído quando a opção do topo está marcada (GRUPO-DEZ-2026 6.5). */
+    const fechadoPeloDia = statusDaConferencia(estado, item) !== campos.status;
+    campos.status = statusDaConferencia(estado, item);
     if (origem === 'app') { campos.origem = 'app'; campos.mensagemOriginal = ''; }
     if (item.vincular && item.clienteSugerido) {
       campos.clienteId = item.clienteSugerido.id;
@@ -5240,9 +5383,15 @@ function gravarColados(estado, u, opcoes) {
     const motivo = item.campos.status === 'nao_realizado' && item.motivo
       ? { opcao: item.motivo, texto: '', por: u.id, quando: agora() }
       : null;
+    /* Quem colou fica só aqui, na auditoria; quem agendou é o remetente da mensagem (GRUPO-DEZ-2026 6.3). */
+    const autor = textoAgendadoPor(campos, { soNome: true });
+    const notas = [];
+    if (colado) notas.push('Colado por ' + nomeCurtoDe(u.nome) + (autor && campos.criadoPor !== u.id ? ', mensagem de ' + autor : ''));
+    else if (campos.autorTexto) notas.push('Assinado por ' + campos.autorTexto);
+    if (fechadoPeloDia) notas.push('Gravado como concluído: o dia já tinha passado');
     const r = salvarServico(campos, {
       status: campos.status, acaoAuditoria: 'registro_colado', motivoNaoRealizado: motivo,
-      motivoAuditoria: campos.autorTexto ? 'Assinado por ' + campos.autorTexto : null
+      motivoAuditoria: notas.join('. ') || null, autorDeFora: colado
     });
     if (r.ok) gravados++;
     else erros.push(r.erros[0].mensagem);

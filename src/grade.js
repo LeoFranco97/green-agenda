@@ -25,6 +25,17 @@
    CSS tg-* nas linhas 834 a 860.
    Ver ESPECIFICACAO.md, seções 6.13, 7.3, 7.4 e 7.9.
 
+   Rodada de 15/12/2026 (docs/redesign/GRUPO-DEZ-2026.md, seção 6, ponto 6):
+   - o bloco fala o rótulo simples de status, o do grupo (A realizar, Em
+     andamento, Concluído, Não realizado), e nunca o interno;
+   - serviço sem hora marcada (manhã, tarde, dia todo, primeiro horário,
+     depois das, ou qualquer registro com hora aproximada) saiu da grade de
+     horas: ele não tem hora, então não pode ocupar a coluna inteira como se
+     tivesse. Vai para a faixa "Sem hora marcada", presa no topo junto com os
+     cabeçalhos, com uma pílula por serviço, no máximo três visíveis e "+N";
+   - só o que tem hora marcada entra nas lanes, e o "+N" da grade volta a
+     significar o que sempre quis dizer: blocos de fato simultâneos.
+
    Convenções internas:
    - O pph é lido de getComputedStyle(.grade) (variável --pph). Como o
      elemento ainda não está no DOM quando é montado, ele é encostado no
@@ -35,7 +46,12 @@
    - Extras ao contrato, aceitos por montarGrade: `setores` (ids visíveis para
      a união de horários), `destaqueId` (bloco recém-criado), `modo`
      (data-modo no elemento), `aoClicarCabecalho(colunaId)`; e por coluna:
-     `data`, `horario`, `fechado`, `hoje`, `neutra`, `cabecalhoHTML`. */
+     `data`, `horario`, `fechado`, `hoje`, `neutra`, `cabecalhoHTML`.
+   - `aoAbrirSemHora({ids, data, colunaId, titulo})` abre a lista do dia dos
+     serviços sem hora marcada; sem ele, o "+N" da faixa cai em aoAbrirMais.
+   - A coluna normalizada guarda três listas: `todos` (o que chegou),
+     `agendamentos` (só hora marcada, o que vira bloco) e `semHora` (o que
+     vira pílula). Contagem e "coluna vazia" olham para `todos`. */
 
 import * as util from './util.js';
 import * as dados from './dados.js';
@@ -67,9 +83,27 @@ const PPH_MEIA_HORA = 64;
 const MINUTOS_DIA = 24 * 60;
 const PPH_RESERVA_CELULAR = 64;
 const PPH_RESERVA_DESKTOP = 72;
+/* Faixa "Sem hora marcada" (GRUPO-DEZ-2026, seção 6, ponto 6). No máximo três
+   pílulas à vista por coluna; em janela baixa a pilha fica em duas, para a
+   faixa presa no topo não comer as horas. Em tela de toque com várias colunas
+   a célula mostra uma linha só de 44 px: a pílula, quando o serviço é um, ou a
+   contagem que abre a lista, quando são vários. */
+const MAX_PILULAS = 3;
+const MAX_PILULAS_JANELA_BAIXA = 2;
+const ALTURA_JANELA_BAIXA = 780;
+const MAX_INICIAIS = 3;
+/* A mesma régua de regras.derivarPeriodo: antes das 13:00 é manhã. */
+const VIRADA_DA_TARDE_MIN = 13 * 60;
+/** Os três grupos da faixa, na ordem em que aparecem. */
+export const GRUPOS_SEM_HORA = [
+  { id: 'manha', rotulo: 'Manhã' },
+  { id: 'tarde', rotulo: 'Tarde' },
+  { id: 'dia', rotulo: 'Dia todo' }
+];
 
 const min = (hora) => util.horaParaMin(hora);
 const ehTelefone = () => window.innerWidth < LARGURA_TELEFONE;
+const ehToque = () => ehTelefone() || (typeof window.matchMedia === 'function' && window.matchMedia('(pointer: coarse)').matches);
 const { ehDesktop } = ui;
 const px = (n) => Math.round(n * 100) / 100 + 'px';
 
@@ -137,8 +171,63 @@ function normalizarFaixa(faixa) {
 
 function normalizarColuna(c, indice) {
   const col = Object.assign({ id: 'col' + indice, tipoRecurso: null, titulo: '', subtitulo: '', agendamentos: [], indisponibilidades: [], folgas: [], vazioTexto: '' }, c || {});
-  col.agendamentos = (col.agendamentos || []).filter((a) => a && a.horaInicio && a.horaFim);
+  /* Só o que tem hora marcada vira bloco. O resto (período, dia todo, primeiro horário, depois das, hora aproximada
+     e o registro sem hora nenhuma, que antes sumia da grade) vai para a faixa do topo. */
+  col.todos = (col.agendamentos || []).filter(Boolean);
+  col.agendamentos = col.todos.filter((a) => !semHoraMarcada(a));
+  col.semHora = ordenarSemHora(col.todos.filter(semHoraMarcada));
   return col;
+}
+
+/* ================================================================== */
+/* Sem hora marcada: o que é, em que grupo cai e como se chama         */
+/* ================================================================== */
+
+/**
+ * O serviço não tem hora marcada: o quando é manhã, tarde, dia todo, primeiro horário ou depois das, a hora gravada
+ * é só referência (`horaAproximada`), ou não há hora nenhuma. Só "Hora marcada" e "Agora" entram na grade de horas.
+ * @param {object} a @returns {boolean}
+ */
+export function semHoraMarcada(a) {
+  return !!a && (!!a.horaAproximada || !a.horaInicio || !a.horaFim);
+}
+
+/**
+ * O grupo da faixa: 'manha', 'tarde' ou 'dia'. Primeiro horário é manhã; "depois das" e a hora aproximada solta caem
+ * pelo relógio, com a virada às 13:00; sem hora nenhuma, dia todo.
+ * @param {object} a @returns {'manha'|'tarde'|'dia'}
+ */
+export function grupoSemHora(a) {
+  const q = dados.quandoDe(a);
+  if (q === 'dia_todo') return 'dia';
+  if (q === 'manha' || q === 'primeiro_horario') return 'manha';
+  if (q === 'tarde') return 'tarde';
+  if (!a || !a.horaInicio) return 'dia';
+  return min(a.horaInicio) < VIRADA_DA_TARDE_MIN ? 'manha' : 'tarde';
+}
+
+/** O quando na medida da pílula: "Manhã", "Tarde", "Dia todo", "1º horário", "Após 17:30"; hora solta vira "Cerca de 14:00". */
+function quandoDaPilula(a) {
+  const q = dados.quandoDe(a);
+  if (q === 'primeiro_horario') return '1º horário';
+  if (q === 'depois_das') return a.horaInicio ? 'Após ' + a.horaInicio : 'Depois';
+  if (q === 'manha' || q === 'tarde' || q === 'dia_todo') return dados.QUANDOS[q].rotulo;
+  return a.horaInicio ? 'Cerca de ' + a.horaInicio : 'Sem hora';
+}
+
+const ordemDoGrupo = (a) => GRUPOS_SEM_HORA.findIndex((g) => g.id === grupoSemHora(a));
+const encerrado = (a) => a.status === 'concluido' || a.status === 'nao_realizado' || a.status === 'cancelado';
+
+/**
+ * Ordem da faixa: o que ainda está aberto na frente (são três vagas à vista, e serviço concluído não pode tomar a
+ * vaga de um a realizar), depois Manhã, Tarde e Dia todo, e dentro do grupo a hora de referência.
+ */
+function ordenarSemHora(lista) {
+  return lista.slice().sort((x, y) =>
+    (encerrado(x) ? 1 : 0) - (encerrado(y) ? 1 : 0) ||
+    ordemDoGrupo(x) - ordemDoGrupo(y) ||
+    String(x.horaInicio || '').localeCompare(String(y.horaInicio || '')) ||
+    String(x.id).localeCompare(String(y.id)));
 }
 
 /** Lê --pph do elemento; se ainda não está no DOM, encosta no body só para medir. */
@@ -202,7 +291,9 @@ export function blocoHTML(agendamento, posicao, estado = {}) {
   const tipo = dados.tipoPorId(a.tipoId);
   const cliente = a.clienteId ? dados.clientePorId(a.clienteId) : null;
   const veiculo = a.veiculoId ? dados.veiculoPorId(a.veiculoId) : null;
-  const st = dados.STATUS[a.status] || dados.STATUS.aguardando_conf;
+  /* O rótulo e a cor são os do status simples, os do grupo: "Confirmado" e "Aguardando confirmação" são passos
+     internos e ficam na ficha do serviço (GRUPO-DEZ-2026, seção 6, ponto 6). */
+  const st = dados.STATUS_SIMPLES[dados.statusSimples(a.status)];
   const conflitos = e.conflitos || [];
   const atraso = e.atraso && e.atraso.minutos > 0 ? e.atraso : null;
   const ini = min(a.horaInicio);
@@ -286,7 +377,7 @@ function gutterHTML(ctx) {
 
 function cabecalhoColunaHTML(c, ctx) {
   const clicavel = typeof ctx.op.aoClicarCabecalho === 'function';
-  const qtd = c.agendamentos.filter((a) => a.status !== 'cancelado').length;
+  const qtd = (c.todos || c.agendamentos).filter((a) => a.status !== 'cancelado').length;
   const conteudo = c.cabecalhoHTML || (
     '<span class="grade-cab-titulo">' + esc(c.titulo || '') + '</span>' +
     (c.subtitulo ? '<span class="grade-cab-sub">' + esc(c.subtitulo) + '</span>' : '') +
@@ -360,7 +451,7 @@ function vaosHTML(c, ctx, faixas) {
     const fimFaixa = util.clamp(f.ate, base, fimGrade);
     for (const o of ocupados.concat([{ de: fimFaixa, ate: fimFaixa }])) {
       const ate = util.clamp(o.de, cursor, fimFaixa);
-      if (ate - cursor >= MIN_VAO_MIN) html += vaoHTML(cursor, ate, base, ctx.pph, podeAgendar);
+      if (ate - cursor >= MIN_VAO_MIN) html += vaoHTML(cursor, ate, base, ctx.pph, podeAgendar, !!(c.semHora && c.semHora.length));
       cursor = Math.max(cursor, util.clamp(o.ate, base, fimFaixa));
       if (cursor >= fimFaixa) break;
     }
@@ -372,9 +463,10 @@ function vaosHTML(c, ctx, faixas) {
    meio dela continua caindo no vão da coluna e agenda na hora tocada, que é o
    gesto que já existia. O botão de dentro é o caminho de teclado e agenda no
    início do vão. */
-function vaoHTML(de, ate, base, pph, podeAgendar) {
+function vaoHTML(de, ate, base, pph, podeAgendar, temSemHora) {
   const hora = util.minParaHora(de);
-  const texto = 'das ' + hora + ' às ' + util.minParaHora(ate) + ', nenhum serviço';
+  /* Com serviço na faixa "Sem hora marcada", dizer "nenhum serviço" seria mentira: a manhã pode estar tomada. */
+  const texto = 'das ' + hora + ' às ' + util.minParaHora(ate) + (temSemHora ? ', nenhum serviço com hora marcada' : ', nenhum serviço');
   const estilo = 'top:' + px(((de - base) / 60) * pph) + ';height:' + px(((ate - de) / 60) * pph);
   const botao = podeAgendar
     ? '<button type="button" class="btn btn-secundario btn-pq grade-vao-acao" data-acao="vao" data-inicio="' + esc(hora) +
@@ -459,16 +551,38 @@ function blocosHTML(c, ctx) {
   let html = '';
   for (const cluster of agruparClusters(lista, mapaLanes)) {
     const reduzir = cluster.total > teto;
-    const escondidos = [];
+    const excedentes = [];
     for (const e of cluster.itens) {
       const l = mapaLanes.get(e.a.id) || { lane: 0, total: 1, span: 1 };
-      if (reduzir && l.lane >= teto - 1) { escondidos.push(e); continue; }
+      if (reduzir && l.lane >= teto - 1) { excedentes.push(e); continue; }
       const lane = reduzir ? { lane: l.lane, total: teto, span: Math.max(1, Math.min(l.span, teto - 1 - l.lane)) } : l;
       html += blocoHTML(e.a, posicaoBloco(e.a, ctx.faixa, ctx.pph, lane), estadoBloco(e.a, ctx));
     }
-    if (escondidos.length) html += maisBlocosHTML(escondidos, ctx, teto);
+    /* O "+N" só esconde o que é simultâneo de verdade (GRUPO-DEZ-2026, seção 6, ponto 6). Um cluster é uma corrente
+       de sobreposições, e antes bastava um trecho dele passar do teto para todo bloco das lanes de fora virar "+N",
+       mesmo o que, na hora dele, estava sozinho ali. Agora os excedentes se separam pelos que se sobrepõem entre si:
+       quem está sozinho na última lane aparece como bloco; só dois ou mais ao mesmo tempo viram "+N". */
+    for (const grupo of gruposSimultaneos(excedentes)) {
+      if (grupo.length === 1) {
+        const e = grupo[0];
+        html += blocoHTML(e.a, posicaoBloco(e.a, ctx.faixa, ctx.pph, { lane: teto - 1, total: teto, span: 1 }), estadoBloco(e.a, ctx));
+      } else html += maisBlocosHTML(grupo, ctx, teto);
+    }
   }
   return html;
+}
+
+/** Separa eventos {ini, fim}, já em ordem de início, nos grupos em que um se sobrepõe ao outro. */
+function gruposSimultaneos(eventos) {
+  const grupos = [];
+  let atual = null;
+  let maiorFim = -1;
+  for (const e of eventos) {
+    if (!atual || e.ini >= maiorFim) { atual = []; grupos.push(atual); maiorFim = -1; }
+    atual.push(e);
+    maiorFim = Math.max(maiorFim, e.fim);
+  }
+  return grupos;
 }
 
 function colunaHTML(c, ctx) {
@@ -476,7 +590,8 @@ function colunaHTML(c, ctx) {
   const iso = c.data || ctx.op.data;
   const altura = (faixa.hFim - faixa.hIni) * pph;
   const faixasAbertas = faixasDaColuna(c, iso, ctx.op.setores);
-  const semServico = !c.agendamentos.length;
+  /* "Sem serviço" olha para tudo que chegou: coluna só com pílulas não está livre o dia todo. */
+  const semServico = !(c.todos || c.agendamentos).length;
   const partes = [
     linhasHTML(faixa, pph),
     fechadoHTML(faixasAbertas, faixa, pph, { rotularVao: ctx.colunas.length === 1, rotularDia: !semServico }),
@@ -498,6 +613,135 @@ function colunaHTML(c, ctx) {
   if (c.fechado || (!faixasAbertas.length && semServico)) attrs.push('data-fechado');
   if (c.neutra) attrs.push('data-neutra');
   return '<div ' + attrs.join(' ') + '>' + partes.join('') + '</div>';
+}
+
+/* ================================================================== */
+/* Faixa "Sem hora marcada" (GRUPO-DEZ-2026, seção 6, ponto 6)         */
+/* ================================================================== */
+
+/**
+ * O carro da pílula: a inicial no círculo da cor do carro e o nome ao lado (o nome só aparece na pílula de duas
+ * linhas, onde há largura). De carona, o carro é o da carona e o texto diz isso. Na coluna que já é o carro (visão
+ * Recursos por veículo e ficha do veículo) não se repete.
+ * @returns {{texto:string, html:string}}
+ */
+function carroDaPilula(a, c) {
+  if (c.tipoRecurso === 'veiculo' && !c.neutra) return { texto: '', html: '' };
+  const carona = !!(a.carona && a.carona.veiculoId);
+  const v = carona ? dados.carroDaCarona(a) : (a.veiculoId ? dados.veiculoPorId(a.veiculoId) : null);
+  if (!v) {
+    const solto = String(a.veiculoTexto || '').trim();
+    return { texto: solto, html: solto ? '<span class="grade-pilula-carro"><span class="grade-pilula-carro-nome">' + esc(solto) + '</span></span>' : '' };
+  }
+  const nome = String(v.apelido || v.nome || '');
+  const texto = carona ? 'de ' + (dados.textoDaCarona(a) || 'carona') : nome;
+  const inicial = String(v.inicial || (nome || '?')[0]).toUpperCase();
+  return {
+    texto,
+    html: '<span class="grade-pilula-carro"' + (carona ? ' data-carona' : '') + '>' +
+      '<span class="inicial ' + esc(util.classeCarro(v)) + '" aria-hidden="true">' + esc(inicial) + '</span>' +
+      '<span class="grade-pilula-carro-nome">' + esc(carona ? 'carona, ' + nome : nome) + '</span></span>'
+  };
+}
+
+/**
+ * A equipe da pílula em iniciais ("ER RS", com "+2" depois da terceira); o nome escrito à mão, que não é do cadastro,
+ * entra por extenso. Equipe vazia não mostra nada: a pílula não inventa executor.
+ * @returns {{texto:string, html:string}}
+ */
+function equipeDaPilula(a) {
+  const pessoas = Array.from(regras.expandirPessoas(a)).map((id) => dados.usuarioPorId(id)).filter((u) => u && u.nome);
+  const solto = String(a.responsavelTexto || '').trim();
+  if (!pessoas.length && !solto) return { texto: 'sem equipe', html: '' };
+  const iniciais = pessoas.slice(0, MAX_INICIAIS).map((u) => util.iniciais(u.nome));
+  const resto = pessoas.length - iniciais.length;
+  const partes = iniciais.concat(resto > 0 ? ['+' + resto] : []).concat(solto ? [solto] : []);
+  const nomes = pessoas.map((u) => nomeCurto(u.nome)).concat(solto ? [solto] : []);
+  return { texto: 'equipe ' + nomes.join(', '), html: '<span class="grade-pilula-equipe">' + esc(partes.join(' ')) + '</span>' };
+}
+
+/**
+ * A pílula de um serviço sem hora marcada: quando, tipo, carro e iniciais da equipe. Uma linha na faixa larga (visão
+ * Dia), duas na coluna estreita (Semana e Recursos); o CSS decide pela disposição da faixa. O estado vem pela forma,
+ * como no bloco: fundo dourado suave em andamento, esmaecida depois de encerrada.
+ * @param {object} a @param {object} c coluna normalizada @param {object} ctx @param {boolean} inicioDeGrupo abre um grupo novo (Manhã, Tarde, Dia todo) depois de outro
+ * @returns {string}
+ */
+function pilulaHTML(a, c, ctx, inicioDeGrupo) {
+  const estado = estadoBloco(a, ctx);
+  const simples = dados.STATUS_SIMPLES[dados.statusSimples(a.status)];
+  const quando = quandoDaPilula(a);
+  const tipo = dados.nomeDoServico(a);
+  const carro = carroDaPilula(a, c);
+  const equipe = equipeDaPilula(a);
+  /* Conflito com hora aproximada é aviso, não bloqueio (regras, DIRECAO-2 2.2): a pílula só acusa o que é grave. */
+  const grave = estado.liberacao || estado.conflitos.some((k) => k.severidade && k.severidade !== 'aviso');
+  const classes = ['grade-pilula', 'setor-' + esc(a.setorId || ''), esc(simples.classe)];
+  if (a.status === 'concluido' || a.status === 'nao_realizado') classes.push('grade-pilula-encerrada');
+  if (a.status === 'cancelado') classes.push('grade-pilula-cancelada');
+  if (grave) classes.push('grade-pilula-conflito');
+  const quandoFalado = dados.rotuloQuando(a);
+  const aria = [tipo, dados.nomeDoCliente(a), quandoFalado ? quandoFalado + ', sem hora marcada' : 'sem hora marcada', carro.texto, equipe.texto, simples.rotulo.toLowerCase()]
+    .filter(Boolean).join(', ') + (estado.liberacao ? ', liberação pendente' : grave ? ', em conflito' : '') + (estado.pendente ? ', pendente de envio' : '');
+  const linha2 = carro.html + equipe.html;
+  return '<button type="button" class="' + classes.join(' ') + '" data-acao="pilula" data-id="' + esc(a.id) + '" data-grupo="' + esc(grupoSemHora(a)) + '"' +
+    (inicioDeGrupo ? ' data-inicio-grupo' : '') + ' aria-label="' + esc(aria) + '" title="' + esc(aria) + '">' +
+    '<span class="grade-pilula-l1">' + (grave ? icone(estado.liberacao ? 'cadeado' : 'alerta', 14) : '') +
+      '<span class="grade-pilula-quando">' + esc(quando) + '</span><span class="grade-pilula-tipo">' + esc(tipo) + '</span></span>' +
+    (linha2 ? '<span class="grade-pilula-l2">' + linha2 + '</span>' : '') +
+    (estado.pendente ? '<span class="ponto-sync" title="Pendente de envio" aria-hidden="true"></span>' : '') +
+    '</button>';
+}
+
+/**
+ * Quantas pílulas ficam à vista numa célula. Coluna única (Dia e ficha): três, em linha. Várias colunas com mouse:
+ * três empilhadas, duas em janela baixa. Várias colunas em tela de toque: uma, e só quando o serviço é um; com mais
+ * de um a célula inteira vira o botão de contagem, para a faixa não passar de uma linha de 44 px.
+ */
+function pilulasAVista(total, ctx) {
+  if (ctx.colunas.length <= 1) return Math.min(total, MAX_PILULAS);
+  if (ctx.toque) return total === 1 ? 1 : 0;
+  return Math.min(total, window.innerHeight < ALTURA_JANELA_BAIXA ? MAX_PILULAS_JANELA_BAIXA : MAX_PILULAS);
+}
+
+function celulaSemHoraHTML(c, ctx, indice) {
+  const lista = c.semHora || [];
+  const attrs = ['class="grade-semhora-col"', 'data-coluna="' + esc(c.id) + '"', 'data-data="' + esc(c.data || ctx.op.data || '') + '"'];
+  if (c.fechado) attrs.push('data-fechado');
+  if (c.neutra) attrs.push('data-neutra');
+  /* O cabeçalho que é botão (Semana) não tem fio à esquerda na primeira coluna; a célula acompanha, para as duas
+     fileiras dividirem a largura do mesmo jeito. */
+  if (indice === 0 && typeof ctx.op.aoClicarCabecalho === 'function') attrs.push('data-primeira');
+  if (!lista.length) return '<div ' + attrs.join(' ') + '></div>';
+  const aVista = pilulasAVista(lista.length, ctx);
+  const visiveis = lista.slice(0, aVista);
+  const resto = lista.length - visiveis.length;
+  let html = '';
+  let grupoAnterior = null;
+  for (const a of visiveis) {
+    const grupo = grupoSemHora(a);
+    html += pilulaHTML(a, c, ctx, grupoAnterior !== null && grupo !== grupoAnterior);
+    grupoAnterior = grupo;
+  }
+  if (resto > 0) {
+    const tudo = aVista === 0;
+    const rotulo = tudo ? (resto === 1 ? '1 serviço' : resto + ' serviços') : '+' + resto;
+    const fala = (tudo ? rotulo : 'Mais ' + (resto === 1 ? '1 serviço' : resto + ' serviços')) + ' sem hora marcada' + (c.titulo ? ', ' + c.titulo : '') + '. Ver a lista';
+    html += '<button type="button" class="grade-semhora-mais" data-acao="semhora-mais"' + (tudo ? ' data-tudo' : '') +
+      ' data-ids="' + esc(lista.map((a) => a.id).join(',')) + '" data-titulo="' + esc(c.titulo || '') + '" aria-haspopup="dialog" aria-label="' + esc(fala) + '">' + esc(rotulo) + '</button>';
+  }
+  return '<div ' + attrs.join(' ') + '><div class="grade-semhora-lista">' + html + '</div></div>';
+}
+
+/**
+ * A faixa inteira: o canto com o nome (preso à esquerda, como a calha de horas) e uma célula por coluna, na mesma
+ * largura do cabeçalho. Não existe quando nenhuma coluna tem serviço sem hora marcada.
+ */
+function semHoraHTML(ctx) {
+  if (!ctx.colunas.some((c) => c.semHora && c.semHora.length)) return '';
+  return '<div class="grade-semhora" data-disposicao="' + (ctx.colunas.length <= 1 ? 'linha' : 'pilha') + '" role="group" aria-label="Sem hora marcada">' +
+    '<div class="grade-semhora-canto" title="Sem hora marcada"><span aria-hidden="true">Sem<br>hora</span></div>' +
+    ctx.colunas.map((c, i) => celulaSemHoraHTML(c, ctx, i)).join('') + '</div>';
 }
 
 /* ================================================================== */
@@ -643,6 +887,24 @@ function ligarEventos(el, ctx) {
     }
     const bloco = t.closest('.bloco');
     if (bloco) { if (typeof op.aoAbrirBloco === 'function') op.aoAbrirBloco(bloco.getAttribute('data-id')); return; }
+    /* Faixa "Sem hora marcada": a pílula abre o serviço como o bloco; o "+N" abre a lista do dia. */
+    const pilula = t.closest('.grade-pilula');
+    if (pilula) { if (typeof op.aoAbrirBloco === 'function') op.aoAbrirBloco(pilula.getAttribute('data-id')); return; }
+    const maisSemHora = t.closest('.grade-semhora-mais');
+    if (maisSemHora) {
+      const ids = (maisSemHora.getAttribute('data-ids') || '').split(',').filter(Boolean);
+      const celula = maisSemHora.closest('.grade-semhora-col');
+      if (typeof op.aoAbrirSemHora === 'function') {
+        op.aoAbrirSemHora({
+          ids,
+          data: celula ? celula.getAttribute('data-data') : (op.data || ''),
+          colunaId: celula ? celula.getAttribute('data-coluna') : null,
+          titulo: maisSemHora.getAttribute('data-titulo') || ''
+        });
+      } else if (typeof op.aoAbrirMais === 'function') op.aoAbrirMais(ids);
+      return;
+    }
+    if (t.closest('.grade-semhora')) return;
     const mais = t.closest('.mais-blocos');
     if (mais) {
       if (typeof op.aoAbrirMais === 'function') op.aoAbrirMais((mais.getAttribute('data-ids') || '').split(',').filter(Boolean));
@@ -676,6 +938,15 @@ function ligarEventos(el, ctx) {
     if (typeof op.aoMenuRapido === 'function') op.aoMenuRapido(bloco.getAttribute('data-id'), bloco);
   });
 
+  /* No celular a faixa "Sem hora marcada" da coluna única é uma linha que rola para o lado. Enquanto ela tiver para
+     onde rolar, o toque que começa nela não sobe: senão o mesmo gesto rolaria a linha e trocaria o dia (o deslizar
+     da visão, ui.gestoDeslizar, mora num ancestral). Linha que cabe inteira não segura nada. */
+  el.querySelectorAll('.grade-semhora[data-disposicao="linha"] .grade-semhora-lista').forEach((lista) => {
+    lista.addEventListener('touchstart', (ev) => {
+      if (lista.scrollWidth > lista.clientWidth + 1) ev.stopPropagation();
+    }, { passive: true });
+  });
+
   if (op.arrastavel && ehDesktop()) ligarArrasto(el, ctx, suprimir);
 }
 
@@ -696,6 +967,7 @@ function ligarEventos(el, ctx) {
  *   aoAbrirBloco:(agendamentoId:string)=>void,
  *   aoAbrirConflito:(agendamentoId:string)=>void,
  *   aoAbrirMais:(agendamentoIds:string[])=>void,
+ *   aoAbrirSemHora?:(info:{ids:string[], data:string, colunaId:string|null, titulo:string})=>void,
  *   aoMenuRapido:(agendamentoId:string, el:HTMLElement)=>void,
  *   aoSoltar?:(info:{agendamentoId:string, data:string, horaInicio:string, horaFim:string, colunaId:string, tipoRecurso:string|null})=>void
  * }} opcoes
@@ -724,16 +996,37 @@ export function montarGrade(opcoes) {
   const pph = medirPph(el);
   el.setAttribute('data-pph', String(pph));
 
-  const ctx = { op, faixa, colunas, pph, telefone: ehTelefone(), cfg: configViva() };
+  const ctx = { op, faixa, colunas, pph, telefone: ehTelefone(), toque: ehToque(), cfg: configViva() };
   ctx.teto = tetoDeLanes(ctx);
+  if (ctx.toque) el.setAttribute('data-toque', '');
+  /* Com serviço sem hora marcada, os cabeçalhos e a faixa ficam presos juntos no topo (.grade-topo). Sem nenhum, o
+     DOM é o de sempre: só os cabeçalhos. */
+  const semHora = semHoraHTML(ctx);
+  if (semHora) el.setAttribute('data-semhora', '');
   el.innerHTML =
     '<div class="grade-rolagem">' +
-      cabecalhosHTML(ctx) +
+      (semHora ? '<div class="grade-topo">' + cabecalhosHTML(ctx) + semHora + '</div>' : cabecalhosHTML(ctx)) +
       '<div class="grade-corpo">' + gutterHTML(ctx) + '<div class="grade-colunas">' + colunas.map((c) => colunaHTML(c, ctx)).join('') + '</div></div>' +
     '</div>';
   ligarEventos(el, ctx);
+  observarTopo(el);
   atualizarLinhaAgora(el);
   return el;
+}
+
+/**
+ * O texto de coluna vazia (.grade-vazio) fica preso logo abaixo do topo, pela variável --topo-vazio. Com a faixa
+ * "Sem hora marcada" a altura do topo deixa de ser a do CSS e passa a depender de quantas pílulas há: a medida é
+ * escrita aqui, quando a grade entra na página e sempre que o topo muda de tamanho.
+ */
+function observarTopo(el) {
+  const topo = el.querySelector('.grade-topo');
+  if (!topo || typeof ResizeObserver !== 'function') return;
+  const medir = () => {
+    const altura = topo.offsetHeight;
+    if (altura > 0) el.style.setProperty('--topo-vazio', (altura + 12) + 'px');
+  };
+  try { new ResizeObserver(medir).observe(topo); } catch (e) { /* sem observador, vale a medida do CSS */ }
 }
 
 /* ================================================================== */
@@ -797,7 +1090,10 @@ export function rolarPara(grade, minutos, opcoes = {}) {
   if (!rolagem) return;
   const { hIni, hFim, pph } = medidasDe(grade);
   const m = util.clamp(Number(minutos) || 0, hIni * 60, hFim * 60);
-  const y = Math.max(0, ((m - hIni * 60) / 60) * pph);
+  /* A faixa "Sem hora marcada" fica presa no topo, por cima da grade: a rolagem desconta a altura dela, senão a hora
+     pedida começaria escondida atrás das pílulas. */
+  const faixaSemHora = grade.querySelector('.grade-semhora');
+  const y = Math.max(0, ((m - hIni * 60) / 60) * pph - (faixaSemHora ? faixaSemHora.offsetHeight : 0));
   try {
     rolagem.scrollTo({ top: y, behavior: opcoes && opcoes.suave ? 'smooth' : 'auto' });
   } catch (e) {

@@ -12,6 +12,11 @@
    na linha da Data (lerQuando), campo Equipe, menções com @, lista de nomes
    solta, "Status: a realizar", carona, Local em várias linhas e a ordem na
    rota escrita como "na sequência de".
+   Ajustes do teste com as mensagens reais (GRUPO-DEZ-2026, seção 6, pontos 1
+   a 4): quem escreveu a mensagem é o remetente (o cabeçalho copiado ou a
+   linha com o nome antes do título), e é ele o "eu" e quem agendou; quem
+   cola nunca entra na equipe; e a mensagem que termina sem as caixas de
+   status não engole o cabeçalho da seguinte.
    Funções puras sobre o modelo: sem DOM, sem localStorage e sem importar
    dados.js. Tudo que precisam saber vem no contexto (ctx) que o chamador
    monta, então o módulo roda fora do navegador e testa em Node.
@@ -91,6 +96,9 @@ export const AVISO_NADA = 'Não encontrei nenhuma mensagem de agendamento no tex
 export const AVISO_SEQUENCIA = 'Entra na sequência de outro serviço: escolha qual, para a ordem da rota';
 export const AVISO_CAIXA_FUTURA = 'A caixa Em andamento veio marcada, mas o serviço ainda não começou: ficou A realizar';
 export const AVISO_AGORA_SEM_HORA = 'A mensagem dizia "agora" e a data não é hoje: confira a hora';
+export const AVISO_EU_SEM_REMETENTE = 'A mensagem diz "eu" e não veio com o nome de quem escreveu: diga quem é';
+/** O "eu" escrito por uma conta que não é pessoa do cadastro: o nome da conta fica na equipe até alguém dizer quem foi. */
+export const avisoEuDeConta = (nome) => '"Eu" é quem escreveu por ' + nome + ': diga quem foi';
 
 /* ------------------------------------------------------------------ */
 /* Apoio                                                               */
@@ -450,16 +458,55 @@ function casarUsuario(assinatura, usuarios) {
   return c.length === 1 ? c[0] : null;
 }
 
+/* Palavras do nome da empresa que aparecem no nome do contato e não dizem quem é ("Fulana Green", "Green Decor - Fulano"). */
+const PALAVRAS_DA_EMPRESA = new Set(['green', 'decor', 'moveis', 'flores', 'grupo']);
+
+/**
+ * Casa o remetente de uma mensagem com o cadastro. O nome do contato no WhatsApp não é assinatura: vem com o nome da
+ * empresa junto ("Fulana Green", "Green Decor - Consultor Fulano", "Natal Green Decor"). Tenta o nome inteiro, depois
+ * cada lado do traço e o nome sem as palavras da empresa; só vale quando sobra uma pessoa só. Sem pessoa, a conta
+ * compartilhada que tem o mesmo miolo ("Natal Green Decor" é a "Green Natal"). Nunca casa no chute: nome que
+ * não bate com ninguém devolve null, e quem chama guarda o nome em texto.
+ * @param {string} nome o nome como veio no cabeçalho
+ * @param {object[]} usuarios os usuários do cadastro, com `apelidos` e `contaCompartilhada`
+ * @returns {object|null} a pessoa, a conta compartilhada (`contaCompartilhada` verdadeiro) ou null
+ */
+export function casarRemetente(nome, usuarios) {
+  const limpo = compactar(semNegrito(String(nome || '')).replace(/[~@]/g, ' '));
+  if (!limpo || !Array.isArray(usuarios)) return null;
+  const inteiro = candidatosUsuario(limpo, usuarios);
+  if (inteiro.length === 1) return inteiro[0];
+  const miolo = (t) => chaveDeNome(t).split(' ').filter((p) => p && !PALAVRAS_DA_EMPRESA.has(p)).join(' ');
+  const tentativas = util.unicos(limpo.split(/\s+[-|]\s+|[()]/).map(compactar).concat(miolo(limpo)).filter(Boolean));
+  const pessoas = [];
+  const contas = [];
+  for (const t of tentativas) {
+    const c = candidatosUsuario(t, usuarios);
+    if (c.length !== 1) continue;
+    const lista = c[0].contaCompartilhada ? contas : pessoas;
+    if (!lista.includes(c[0])) lista.push(c[0]);
+  }
+  if (pessoas.length) return pessoas.length === 1 ? pessoas[0] : null;
+  const m = miolo(limpo);
+  const peloMiolo = usuarios.filter((u) => u && u.ativo !== false && u.contaCompartilhada && m && miolo(u.nome) === m);
+  if (peloMiolo.length === 1) return peloMiolo[0];
+  return contas.length === 1 ? contas[0] : null;
+}
+
 /**
  * A assinatura lida do grupo (DIRECAO-3 4.3): "Felipe/Eber", "Éber e Felipe", "Maria/ryan", "Eu e o Ryan",
  * "@~ryan santos", "Rafa". Limpa arroba, til, negrito e pontuação; quebra por "/", ",", "&", "+" e pela palavra
- * isolada " e "; "Eu" vira quem está colando; cada pedaço casa por nome, primeiro nome e apelido. Ambiguidade não
- * casa sozinha, e conta compartilhada nunca é responsável sozinha (6.2).
+ * isolada " e "; cada pedaço casa por nome, primeiro nome e apelido. Ambiguidade não casa sozinha, e conta
+ * compartilhada nunca é responsável sozinha (6.2).
+ * "Eu" é quem ESCREVEU a mensagem, nunca quem está colando (GRUPO-DEZ-2026 6.1): vira `ctx.usuario` quando o chamador
+ * sabe quem escreveu; senão, com `ctx.euTexto` (o nome do remetente que não é pessoa do cadastro, como uma conta
+ * compartilhada), esse nome fica no texto e sai um aviso; sem nenhum dos dois, só o aviso.
  * @param {string} texto a linha da assinatura
  * @param {object[]} usuarios os usuários do cadastro, com `apelidos` e `contaCompartilhada`
- * @param {{usuario?:{id:string}|null}} [ctx] quem está colando, para o "Eu"
- * @returns {{ids:string[], texto:string, ambiguos:{pedaco:string, candidatos:string[]}[], avisos:string[]}}
- *   ids na ordem da assinatura; texto é o que não casou, separado por vírgula (vira responsavelTexto)
+ * @param {{usuario?:{id:string}|null, euTexto?:string}} [ctx] quem escreveu a mensagem, para o "Eu"
+ * @returns {{ids:string[], texto:string, ambiguos:{pedaco:string, candidatos:string[]}[], avisos:string[], eu:boolean}}
+ *   ids na ordem da assinatura; texto é o que não casou, separado por vírgula (vira responsavelTexto); `eu` diz que a
+ *   assinatura trazia "eu", ou seja, que quem assina é quem escreveu
  */
 export function lerAssinatura(texto, usuarios, ctx = {}) {
   const c = ctx || {};
@@ -468,14 +515,21 @@ export function lerAssinatura(texto, usuarios, ctx = {}) {
   const ambiguos = [];
   const sobras = [];
   const avisos = [];
-  if (!limpo) return { ids, texto: '', ambiguos, avisos };
+  let eu = false;
+  const escritos = {};
+  if (!limpo) return { ids, texto: '', ambiguos, avisos, eu };
   const pedacos = limpo.split(/\s*[\/,&+]\s*|\s+e\s+/i).map((p) => p.trim()).filter(Boolean);
   for (const bruto of pedacos) {
     const pedaco = bruto.replace(/^(?:o|a|os|as|com|e)\s+/i, '').trim();
     if (!pedaco) continue;
     if (chaveDeNome(pedaco) === 'eu') {
+      eu = true;
+      const euTexto = compactar(c.euTexto);
       if (c.usuario && c.usuario.id) { if (!ids.includes(c.usuario.id)) ids.push(c.usuario.id); }
-      else avisos.push('A assinatura diz "Eu" e não sei quem está colando');
+      else if (euTexto) {
+        if (!sobras.includes(euTexto)) sobras.push(euTexto);
+        avisos.push(avisoEuDeConta(euTexto));
+      } else avisos.push(AVISO_EU_SEM_REMETENTE);
       continue;
     }
     const cand = candidatosUsuario(pedaco, usuarios);
@@ -483,14 +537,18 @@ export function lerAssinatura(texto, usuarios, ctx = {}) {
       if (cand[0].contaCompartilhada) {
         sobras.push(pedaco);
         avisos.push('"' + pedaco + '" é uma conta compartilhada: diga quem foi');
-      } else if (!ids.includes(cand[0].id)) ids.push(cand[0].id);
+      } else if (!ids.includes(cand[0].id)) { ids.push(cand[0].id); escritos[cand[0].id] = pedaco; }
+      else if (escritos[cand[0].id] && chaveDeNome(escritos[cand[0].id]) !== chaveDeNome(pedaco)) {
+        /* "Mari/Maria Eduarda": dois nomes escritos que o cadastro leva para a mesma pessoa podem ser duas pessoas. */
+        avisos.push('"' + escritos[cand[0].id] + '" e "' + pedaco + '" casaram com a mesma pessoa (' + util.nomeCurto(cand[0].nome) + '): confira se são duas');
+      }
     } else if (cand.length > 1) {
       ambiguos.push({ pedaco, candidatos: cand.map((u) => u.id) });
     } else {
       sobras.push(pedaco);
     }
   }
-  return { ids, texto: sobras.join(', '), ambiguos, avisos };
+  return { ids, texto: sobras.join(', '), ambiguos, avisos, eu };
 }
 
 /* ------------------------------------------------------------------ */
@@ -639,8 +697,8 @@ function nomeNaEquipe(u, usuarios) {
  *   equipe?:string[]|string, assinatura?:string, tipo?:object|null, cliente?:object|null, veiculo?:object|null,
  *   veiculos?:object[], usuarios?:object[], autor?:object|null, statusSimples?:Object<string,string>, pino?:boolean}} [ctx]
  *   os textos já resolvidos vencem (dados.nomeDoServico e companhia). `equipe` são os nomes de quem vai, na ordem; sem
- *   ela o módulo resolve `a.responsaveis` em `ctx.usuarios` (nome curto, ou dois nomes quando o curto se repete) mais `a.responsavelTexto`, e por último usa
- *   `assinatura` (o chamador antigo). `nomeCarona` é o apelido do carro da carona; sem ele, `a.carona.veiculoId` é
+ *   ela o módulo resolve `a.responsaveis` em `ctx.usuarios` (nome curto, ou dois nomes quando o curto se repete) mais `a.responsavelTexto`, e só o chamador
+ *   antigo, que não manda nem `equipe` nem `usuarios`, usa `assinatura`. Equipe vazia sai vazia. `nomeCarona` é o apelido do carro da carona; sem ele, `a.carona.veiculoId` é
  *   procurado em `ctx.veiculos`.
  * @returns {string}
  */
@@ -661,7 +719,9 @@ export function mensagemDoServico(a, ctx = {}) {
     equipe = (a.responsaveis || []).map((id) => { const u = porId(c.usuarios, id); return u ? nomeNaEquipe(u, c.usuarios) : ''; }).filter(Boolean);
     if (compactar(a.responsavelTexto)) equipe.push(compactar(a.responsavelTexto));
   }
-  if (!equipe.length) equipe = comoLista(primeiroTexto(c.assinatura, c.autor && util.nomeCurto(c.autor.nome), a.autorTexto));
+  /* Só o chamador antigo, que não manda `equipe` nem `usuarios`, cai na assinatura. Quem manda a equipe vazia quer a
+     linha vazia: `autorTexto` é quem agendou (o remetente da mensagem colada), não quem vai. */
+  if (!equipe.length && c.equipe === undefined && !Array.isArray(c.usuarios)) equipe = comoLista(primeiroTexto(c.assinatura, c.autor && util.nomeCurto(c.autor.nome), a.autorTexto));
   const simples = (c.statusSimples || SIMPLES_PADRAO)[a.status] || 'agendado';
   const campo = (rotulo, valor) => ('• *' + rotulo + ':* ' + semTravessao(valor)).trimEnd();
   const titulo = (c.pino === false ? '' : PINO + ' ') + '*' + TITULO + '*';
@@ -757,13 +817,115 @@ function lerCabecalho(linha) {
 
 const ehTitulo = (linha) => chaveDeLinha(linha).includes('agendamentodeservico');
 
+/* ---- O cabeçalho sem data e hora: a linha com o nome de quem mandou ---- */
+
+/** Número de telefone no lugar do nome: é como o WhatsApp mostra quem não está salvo nos contatos. */
+const TELEFONE_DE_REMETENTE = /^\+?\d[\d\s().-]{7,}\d/;
+
+/** Linha com separador de lista de gente ("Fulano/Beltrano", "Fulano e Beltrano"): é assinatura de dupla, não nome de contato. */
+const ehListaDeGente = (linha) => /[\/,&+]|\s+e\s+/i.test(semNegrito(semMarcador(linha)));
+
+/**
+ * Linha solta que pode ser o nome de quem mandou a mensagem, como o WhatsApp mostra em cima dela ("Fulana Green",
+ * "Green Decor - Consultor Fulano"): curta, com letras, sem número, sem dois pontos, sem arroba, sem marcador de lista,
+ * e que não é campo, caixa de status, título nem palavra de estado.
+ */
+function pareceNomeDeRemetente(linha) {
+  const crua = String(linha || '').trim();
+  if (!crua || /^[•\-◦>·]/.test(crua) || ehTitulo(crua)) return false;
+  const limpa = semNegrito(crua);
+  if (limpa.length > 60 || limpa.includes(':') || limpa.includes('@') || /\d/.test(limpa) || !/[a-zÀ-ÿ]/i.test(limpa)) return false;
+  if (limpa.split(/\s+/).length > 6 || lerLinhaStatus(crua) || lerCampo(crua)) return false;
+  return !NAO_ASSINATURA.has(util.normalizar(limpa).replace(/[!.,]/g, '').trim());
+}
+
+/**
+ * A linha tem cara de nome próprio: toda palavra começa com maiúscula ("Fulana Green"), ou alguma depois da primeira
+ * começa ("fulana Gonzaga"). É o que separa o nome de um contato que não está no cadastro de uma observação solta
+ * ("Levar escada"), que também é curta e sem número.
+ */
+function temCaraDeNomeProprio(linha) {
+  const palavras = semNegrito(String(linha || '')).replace(/^[~\s]+/, '').split(/[\s\-|]+/).filter((p) => p && !/^(?:de|da|do|das|dos|e)$/i.test(p));
+  const maiuscula = (p) => /^[A-ZÀ-Ý]/.test(p);
+  return palavras.length > 0 && (palavras.every(maiuscula) || palavras.slice(1).some(maiuscula));
+}
+
+/** O nome solto é de alguém que mandou mensagem: o cadastro conhece, ou tem cara de nome próprio. */
+const ehRemetenteProvavel = (linha, usuarios) => !!casarRemetente(linha, usuarios) || temCaraDeNomeProprio(linha);
+
+/** Onde começa e onde termina a última corrida de linhas sem linha em branco no meio, ignorando as brancas do fim. */
+function ultimaCorrida(linhas) {
+  let fim = linhas.length;
+  while (fim > 0 && !linhas[fim - 1].trim()) fim--;
+  let ini = fim;
+  while (ini > 0 && linhas[ini - 1].trim()) ini--;
+  return { ini, fim };
+}
+
+/**
+ * Tira do preâmbulo de uma mensagem a linha com o nome de quem mandou. Quando se copiam mensagens sem a data e a hora,
+ * o que vem em cima de cada uma é o nome do contato, às vezes seguido da saudação e da assinatura ("Fulana Green",
+ * "Bom dia", "Fulana"): o nome é a primeira linha da corrida colada no título. Corrida que começa por saudação não traz
+ * remetente ("Bom dia", "Fulana" é saudação e assinatura, como nas capturas de setembro), e lista de gente é assinatura.
+ * Número de telefone é remetente que não está salvo: vale o nome com til que o WhatsApp mostra ao lado, quando vier.
+ * A linha só é remetente quando o cadastro conhece o nome ou ele tem cara de nome próprio; senão continua no
+ * preâmbulo, como candidata a assinatura, que é o que ela era antes.
+ * @param {string[]} preambulo as linhas antes do título
+ * @param {object[]} [usuarios] o cadastro
+ * @returns {{remetente:{nome:string}|null, resto:string[]}} resto é o preâmbulo sem a linha do nome
+ */
+function separarRemetente(preambulo, usuarios) {
+  const { ini, fim } = ultimaCorrida(preambulo);
+  if (ini === fim) return { remetente: null, resto: preambulo };
+  const primeira = preambulo[ini];
+  const semLinha = (quantas) => preambulo.slice(0, ini).concat(preambulo.slice(ini + quantas));
+  const telefone = TELEFONE_DE_REMETENTE.exec(primeira.trim());
+  if (telefone) {
+    const naLinha = compactar(primeira.trim().slice(telefone[0].length).replace(/[~\s]+/g, ' '));
+    const abaixo = !naLinha && ini + 1 < fim && /^~/.test(preambulo[ini + 1].trim()) ? compactar(preambulo[ini + 1].replace(/[~\s]+/g, ' ')) : '';
+    return { remetente: { nome: semTravessao(naLinha || abaixo || 'número não salvo') }, resto: semLinha(abaixo ? 2 : 1) };
+  }
+  if (ehSaudacao(primeira) || ehListaDeGente(primeira) || !pareceNomeDeRemetente(primeira) || !ehRemetenteProvavel(primeira, usuarios)) return { remetente: null, resto: preambulo };
+  return { remetente: { nome: semTravessao(compactar(semNegrito(primeira).replace(/^[~\s]+/, ''))) }, resto: semLinha(1) };
+}
+
+/**
+ * Numa mensagem que termina sem as caixas de status (a variante com o campo Equipe no fim), acha onde começa o
+ * cabeçalho da mensagem seguinte: a última corrida de linhas, separada do resto por uma linha em branco, feita só de
+ * nome, saudação e assinatura ("Fulana Green", "Bom dia", "Fulana"). Para não levar embora a assinatura ou a
+ * observação da própria mensagem, só vale com um sinal a mais: a corrida tem saudação, ou a primeira linha é um
+ * remetente que o cadastro conhece, ou a mensagem já disse a equipe (campo Equipe ou menções) e a primeira linha tem
+ * cara de nome próprio.
+ * @returns {number} o índice da primeira linha do cabeçalho seguinte, ou -1
+ */
+function inicioDoCabecalhoSeguinte(linhas, usuarios) {
+  const { ini, fim } = ultimaCorrida(linhas);
+  if (ini === fim || ini === 0 || fim - ini > 4) return -1;
+  const corrida = linhas.slice(ini, fim);
+  const ehTelefone = (l) => TELEFONE_DE_REMETENTE.test(l.trim());
+  if (!corrida.every((l) => ehSaudacao(l) || pareceNomeDeRemetente(l) || ehTelefone(l) || /^~/.test(l.trim()))) return -1;
+  const antes = linhas.slice(0, ini);
+  if (!antes.some((l) => { const c = lerCampo(l); return !!(c && c.campo); })) return -1;
+  const temSaudacao = corrida.some(ehSaudacao);
+  const primeira = corrida[0];
+  if (!temSaudacao && ehListaDeGente(primeira)) return -1;
+  const equipeDita = antes.some((l) => { const c = lerCampo(l); return !!(c && c.campo === 'equipe' && c.valor) || !!lerMencoes(l); });
+  const conhecido = !ehSaudacao(primeira) && (ehTelefone(primeira) || !!casarRemetente(primeira, usuarios));
+  return temSaudacao || conhecido || (equipeDita && temCaraDeNomeProprio(primeira)) ? ini : -1;
+}
+
 /**
  * Passo 2: corta o texto em blocos. Toda linha cuja chave contenha "agendamentodeservico" abre um bloco; o que vem
  * antes do primeiro título é preâmbulo do primeiro bloco (é onde estão o "Bom dia" e o "Dani" da captura). Uma linha
  * com cabeçalho de mensagem copiada também abre um bloco, porque é outra mensagem. Sem nenhum título, o texto inteiro
  * é um bloco sem título.
+ * O cabeçalho de uma mensagem pertence a ela, não à anterior (GRUPO-DEZ-2026 6.4): o que vem depois da última caixa de
+ * status, ou, na mensagem sem caixas, a corrida final de nome, saudação e assinatura (inicioDoCabecalhoSeguinte), é
+ * preâmbulo do título seguinte. Desse preâmbulo sai o remetente (separarRemetente), que fica em `bloco.remetente`.
+ * @param {string} texto o texto já limpo
+ * @param {object[]} [usuarios] o cadastro, para reconhecer um remetente conhecido no fim de uma mensagem sem caixas
  */
-function cortarBlocos(texto) {
+function cortarBlocos(texto, usuarios) {
   const linhas = texto.split('\n');
   const blocos = [];
   let atual = null;
@@ -773,13 +935,14 @@ function cortarBlocos(texto) {
   const soltarRabo = (bloco) => {
     let ultimaCaixa = -1;
     bloco.linhas.forEach((l, i) => { if (lerLinhaStatus(l)) ultimaCaixa = i; });
-    if (ultimaCaixa < 0) return [];
-    const rabo = bloco.linhas.splice(ultimaCaixa + 1);
+    const corte = ultimaCaixa >= 0 ? ultimaCaixa + 1 : inicioDoCabecalhoSeguinte(bloco.linhas, usuarios);
+    if (corte < 0) return [];
+    const rabo = bloco.linhas.splice(corte);
     bloco.cru.splice(bloco.cru.length - rabo.length);
     return rabo;
   };
   const novoBloco = (titulo, pre, cru, cabecalho) => {
-    const b = { titulo, preambulo: pre, linhas: [], cru, cabecalho: cabecalho || null };
+    const b = { titulo, preambulo: pre, linhas: [], cru, cabecalho: cabecalho || null, remetente: null };
     blocos.push(b);
     return b;
   };
@@ -803,7 +966,9 @@ function cortarBlocos(texto) {
         continue;
       }
       if (atual) preambulo = soltarRabo(atual).concat(preambulo);
-      atual = novoBloco(true, preambulo, preambulo.concat(linha), null);
+      const cabecalho = separarRemetente(preambulo, usuarios);
+      atual = novoBloco(true, cabecalho.resto, preambulo.concat(linha), null);
+      atual.remetente = cabecalho.remetente;
       preambulo = [];
       continue;
     }
@@ -813,7 +978,7 @@ function cortarBlocos(texto) {
       atual.cru.push(linha);
     }
   }
-  if (!blocos.length && preambulo.some((l) => l.trim())) blocos.push({ titulo: false, preambulo: [], linhas: preambulo, cru: preambulo.slice(), cabecalho: null });
+  if (!blocos.length && preambulo.some((l) => l.trim())) blocos.push({ titulo: false, preambulo: [], linhas: preambulo, cru: preambulo.slice(), cabecalho: null, remetente: null });
   return blocos.filter((b) => b.titulo || b.linhas.some((l) => l.trim()));
 }
 
@@ -851,6 +1016,7 @@ export function lerStatus(texto) {
 /**
  * Entre as linhas candidatas (a última solta primeiro, depois o preâmbulo), a primeira que casa alguém ou fica
  * ambígua é a assinatura. Sem nenhuma casada, a primeira candidata vira texto de assinatura, como antes.
+ * `ctx` aqui é o de contextoDoEu: o "eu" da assinatura é quem escreveu a mensagem.
  */
 function escolherAssinatura(candidatas, ctx) {
   for (const cand of candidatas) {
@@ -858,43 +1024,76 @@ function escolherAssinatura(candidatas, ctx) {
     if (r.ids.length || r.ambiguos.length) return { assinatura: cand, leitura: r };
   }
   const primeira = candidatas[0] || '';
-  return { assinatura: primeira, leitura: primeira ? lerAssinatura(primeira, ctx.usuarios, ctx) : { ids: [], texto: '', ambiguos: [], avisos: [] } };
+  return { assinatura: primeira, leitura: primeira ? lerAssinatura(primeira, ctx.usuarios, ctx) : { ids: [], texto: '', ambiguos: [], avisos: [], eu: false } };
 }
 
 /**
- * Quem cria e quem faz, a partir da assinatura lida e de quem está colando (DIRECAO-2 5.2 e DIRECAO-3 4.3).
- * A assinatura manda em "quem vai": casou alguém, os casados são os responsáveis e ninguém mais entra, nem quem
- * está colando (5.2, caso C: "Éber e Felipe" são só os dois, seja quem for que colou). Ficou ambígua ("Rafa"),
- * ninguém entra até a conferência responder, senão quem colou aparecia ao lado da pessoa escolhida. Só sem
- * assinatura nenhuma casada é que quem colou entra como responsável, e a assinatura vai para autorTexto.
- * Com capacidade plena a primeira pessoa casada é também quem cria; sem ela, quem cria é quem colou, e a
- * validação de salvarServico continua exigindo a pessoa no próprio registro (criarServico 'proprios').
- * O que não casou vira responsavelTexto.
+ * Quem escreveu a mensagem de um bloco (GRUPO-DEZ-2026 6.1 e 6.3). É o remetente: o do cabeçalho copiado com data e
+ * hora, ou a linha com o nome em cima da mensagem (`bloco.remetente`, que lerMensagens repete na mensagem seguinte do
+ * mesmo remetente, como o WhatsApp mostra, e marca como `herdado`). Sem remetente nenhum, quem escreveu é `ctx.usuario`
+ * só quando o texto foi digitado dentro do app (`ctx.escrita`); quem cola uma mensagem do grupo não é quem a escreveu.
+ * @returns {{nome:string, pessoa:{id:string}|null, conta:boolean, herdado:boolean, ausente:boolean}} `pessoa` é o
+ *   usuário do cadastro quando o remetente casa com uma pessoa; `conta` diz que casou com uma conta compartilhada;
+ *   `ausente` diz que a mensagem veio sem remetente nenhum
  */
-function definirPessoas(sel, ctx) {
-  const quemCola = ctx.usuario && ctx.usuario.id ? ctx.usuario : null;
-  const pleno = ctx.criarServico === true || ctx.criarServico === 1;
+function quemEscreveu(bloco, ctx) {
+  const cab = bloco.cabecalho;
+  const rem = cab && cab.remetente ? { nome: cab.remetente, herdado: false } : (bloco.remetente || null);
+  if (rem && rem.nome) {
+    const u = casarRemetente(rem.nome, ctx.usuarios);
+    return { nome: rem.nome, pessoa: u && !u.contaCompartilhada ? u : null, conta: !!(u && u.contaCompartilhada), herdado: !!rem.herdado, ausente: false };
+  }
+  if (ctx.escrita && ctx.usuario && ctx.usuario.id) return { nome: '', pessoa: ctx.usuario, conta: false, herdado: false, ausente: false };
+  return { nome: '', pessoa: null, conta: false, herdado: false, ausente: true };
+}
+
+/** O contexto de lerAssinatura para um bloco: o "eu" é quem escreveu; sem pessoa, o nome do remetente fica em texto. */
+const contextoDoEu = (quem, ctx) => Object.assign({}, ctx, { usuario: quem.pessoa ? { id: quem.pessoa.id } : null, euTexto: quem.pessoa ? '' : quem.nome });
+
+/**
+ * Quem agendou (GRUPO-DEZ-2026 6.3), na ordem:
+ * 1. o remetente da própria mensagem: pessoa do cadastro vira `criadoPor`; conta compartilhada ou nome que não casa
+ *    com ninguém fica em `autorTexto`, com `criadoPor` nulo (quem colou vai só para a auditoria);
+ * 2. mensagem sem cabeçalho próprio: quem assinou dentro dela (a primeira pessoa da assinatura), depois o remetente
+ *    herdado da mensagem anterior, pessoa ou texto;
+ * 3. sem remetente nenhum: quem está com o app na mão (quem digitou, ou quem colou a mensagem sem nome), e a
+ *    assinatura que não casou com ninguém fica em `autorTexto`, como antes.
+ * @param {{nome:string, pessoa:object|null, herdado:boolean, ausente:boolean}} quem de quemEscreveu
+ * @param {string[]} assinantes ids das pessoas que assinaram dentro da mensagem
+ * @param {string} assinaturaSolta a assinatura que não casou com ninguém, ou ''
+ * @returns {{criadoPor:string|null, autorTexto:string, autorDe:'remetente'|'remetente_anterior'|'assinatura'|'quem_escreve'|'quem_cola'}}
+ */
+function definirAutor(quem, assinantes, assinaturaSolta, ctx) {
+  const naMao = ctx.usuario && ctx.usuario.id ? ctx.usuario.id : null;
+  if (!quem.ausente && !quem.herdado) {
+    if (quem.pessoa) return { criadoPor: quem.pessoa.id, autorTexto: '', autorDe: quem.nome ? 'remetente' : 'quem_escreve' };
+    return { criadoPor: null, autorTexto: semTravessao(quem.nome), autorDe: 'remetente' };
+  }
+  if (assinantes.length) return { criadoPor: assinantes[0], autorTexto: '', autorDe: 'assinatura' };
+  if (quem.herdado && quem.pessoa) return { criadoPor: quem.pessoa.id, autorTexto: '', autorDe: 'remetente_anterior' };
+  if (quem.herdado) return { criadoPor: null, autorTexto: semTravessao(quem.nome), autorDe: 'remetente_anterior' };
+  return { criadoPor: naMao, autorTexto: semTravessao(assinaturaSolta), autorDe: assinaturaSolta ? 'assinatura' : 'quem_cola' };
+}
+
+/**
+ * Quem faz, a partir da assinatura lida (DIRECAO-2 5.2 e DIRECAO-3 4.3), e quem agendou (definirAutor).
+ * A assinatura manda em "quem vai": casou alguém, os casados são os responsáveis e ninguém mais entra (5.2, caso C:
+ * "Éber e Felipe" são só os dois, seja quem for que colou). Ficou ambígua ("Rafa"), ninguém entra até a conferência
+ * responder. Sem assinatura, a equipe fica vazia: quem cola ou digita não entra na equipe por padrão (GRUPO-DEZ-2026
+ * 6.2). O que não casou vira responsavelTexto.
+ * @param {{assinatura:string, leitura:object}} sel de escolherAssinatura, já lida com o "eu" de quem escreveu
+ * @param {object} quem de quemEscreveu
+ */
+function definirPessoas(sel, quem, ctx) {
   const ids = sel.leitura.ids;
   const ambigua = sel.leitura.ambiguos.length > 0;
-  let criadoPor;
-  let responsaveis;
-  let autorTexto;
-  if (ids.length) {
-    criadoPor = pleno || !quemCola ? ids[0] : quemCola.id;
-    responsaveis = ids.slice();
-    autorTexto = '';
-  } else if (ambigua) {
-    criadoPor = quemCola ? quemCola.id : null;
-    responsaveis = [];
-    autorTexto = '';
-  } else {
-    criadoPor = quemCola ? quemCola.id : null;
-    responsaveis = quemCola ? [quemCola.id] : [];
-    autorTexto = sel.assinatura;
-  }
+  /* "Eu e o Ryan": quem assina é quem escreveu, não o Ryan. Sem saber quem é o "eu", a assinatura não diz quem agendou. */
+  const assinantes = sel.leitura.eu ? (quem.pessoa ? [quem.pessoa.id] : []) : ids;
+  const autor = definirAutor(quem, assinantes, ids.length || ambigua || sel.leitura.eu ? '' : sel.assinatura, ctx);
   return {
-    criadoPor, responsaveis, autorTexto: semTravessao(autorTexto), responsavelTexto: semTravessao(sel.leitura.texto),
-    autorId: ids[0] || null, assinatura: sel.assinatura, ambiguos: sel.leitura.ambiguos, avisos: sel.leitura.avisos
+    criadoPor: autor.criadoPor, responsaveis: ids.slice(), autorTexto: autor.autorTexto, responsavelTexto: semTravessao(sel.leitura.texto),
+    autorId: autor.autorDe === 'quem_cola' ? null : autor.criadoPor, autorDe: autor.autorDe, remetente: quem.nome,
+    assinatura: sel.assinatura, ambiguos: sel.leitura.ambiguos, avisos: sel.leitura.avisos
   };
 }
 
@@ -926,22 +1125,30 @@ function linhaDeNomes(texto, ctx) {
 /**
  * A Equipe da rodada de dezembro: o campo "Equipe: Felipe/Fran" e as menções com @ ("@Éder @ryan"), juntos quando
  * vierem os dois. Diferente da assinatura antiga, aqui quem agenda pode não estar na equipe (despacho): os casados
- * são os responsáveis e quem cria é quem postou (o remetente do cabeçalho copiado, senão quem está colando).
- * "@eu" é quem postou. Pedaço que não é nome ("irei às 7:45") vai para as observações, não para "quem vai".
+ * são os responsáveis, e quem agendou sai de definirAutor (o remetente; sem ele, quem assinou dentro da mensagem).
+ * "@eu" é quem escreveu a mensagem, nunca quem cola: remetente que é conta compartilhada ou que não casa com ninguém
+ * deixa o próprio nome no texto da equipe. Pedaço que não é nome ("irei às 7:45") vai para as observações.
+ * @param {string} textoEquipe o valor do campo Equipe
+ * @param {string[]} mencoes os nomes marcados com @
+ * @param {object} quem de quemEscreveu
+ * @param {string[]} assinantes ids de quem assinou dentro da mensagem, para a autoria quando não há remetente
  */
-function definirEquipe(textoEquipe, mencoes, postou, ctx) {
-  const quemCola = ctx.usuario && ctx.usuario.id ? ctx.usuario : null;
-  const autor = postou || quemCola;
+function definirEquipe(textoEquipe, mencoes, quem, assinantes, ctx) {
   const partes = [];
   if (textoEquipe) partes.push(textoEquipe);
   if (mencoes.length) partes.push(mencoes.join('/'));
   const assinatura = partes.join('/');
-  const r = lerAssinatura(assinatura, ctx.usuarios, Object.assign({}, ctx, { usuario: autor ? { id: autor.id } : null }));
+  const ctxEu = contextoDoEu(quem, ctx);
+  const r = lerAssinatura(assinatura, ctx.usuarios, ctxEu);
   const sobras = r.texto ? r.texto.split(', ') : [];
-  const ehNome = (t) => !/\d/.test(t) && t.split(' ').length <= 3;
+  const ehNome = (t) => (!/\d/.test(t) && t.split(' ').length <= 3) || (!!ctxEu.euTexto && t === compactar(ctxEu.euTexto));
+  const autor = definirAutor(quem, assinantes || [], '', ctx);
+  /* Sem remetente, sem assinatura e sem ninguém com o app na mão (o módulo rodando fora do app): o primeiro da equipe. */
+  const criadoPor = autor.criadoPor || (autor.autorDe === 'quem_cola' ? (r.ids[0] || null) : null);
   return {
-    criadoPor: autor ? autor.id : (r.ids[0] || null), responsaveis: r.ids.slice(), autorTexto: '',
-    responsavelTexto: semTravessao(sobras.filter(ehNome).join(', ')), autorId: postou ? postou.id : null,
+    criadoPor, responsaveis: r.ids.slice(), autorTexto: autor.autorTexto,
+    responsavelTexto: semTravessao(sobras.filter(ehNome).join(', ')), autorId: autor.autorDe === 'quem_cola' ? null : criadoPor,
+    autorDe: autor.autorDe, remetente: quem.nome,
     assinatura: compactar(assinatura), ambiguos: r.ambiguos, avisos: r.avisos, obs: sobras.filter((t) => !ehNome(t)), fonte: textoEquipe ? 'equipe' : 'mencoes'
   };
 }
@@ -1098,6 +1305,7 @@ function montarItem(base, ctx) {
   return {
     campos, avisos: avisos.concat(pessoas.avisos), clienteSugerido: sugerirCliente(base.clienteNome, ctx),
     assinatura: pessoas.assinatura, autorId: pessoas.autorId, confianca: base.confianca,
+    remetente: pessoas.remetente || '', autorDe: pessoas.autorDe || '',
     ambiguos: pessoas.ambiguos, suposicoes: base.suposicoes || [],
     equipeLidaDe: pessoas.fonte || (pessoas.assinatura ? 'assinatura' : ''),
     tipoParecido: parecido ? { id: parecido.id, nome: parecido.nome } : null,
@@ -1144,7 +1352,7 @@ function lerBloco(bloco, ctx, indice, opcoes = {}) {
   if (!opcoes.semCitacao) {
     const corpo = separarCitacao(bloco);
     if (corpo) {
-      const r = lerBloco({ titulo: false, preambulo: [], linhas: corpo, cru: bloco.cru, cabecalho: bloco.cabecalho }, ctx, indice, { semCitacao: true });
+      const r = lerBloco({ titulo: false, preambulo: [], linhas: corpo, cru: bloco.cru, cabecalho: bloco.cabecalho, remetente: bloco.remetente || null }, ctx, indice, { semCitacao: true });
       r.avisos.unshift(AVISO_CITACAO);
       return r;
     }
@@ -1278,7 +1486,9 @@ function lerBloco(bloco, ctx, indice, opcoes = {}) {
   /* Quem vai. Rodada de dezembro: o campo Equipe e as menções mandam, e quem agenda pode não estar na equipe. Sem
      nenhum dos dois vale a assinatura de antes: linhas soltas (a última primeiro), linhas depois do status que casam
      alguém, depois o preâmbulo; uma lista de nomes inteira ("Leni/Mari/Maria Eduarda") vale mesmo passando de 24
-     caracteres. */
+     caracteres. Sem assinatura nenhuma a equipe fica vazia. O "eu" e quem agendou saem de quem escreveu a mensagem. */
+  const quem = quemEscreveu(bloco, ctx);
+  const ctxEu = contextoDoEu(quem, ctx);
   const limpa = (l) => semNegrito(semMarcador(l));
   const assina = (l) => pareceAssinatura(l) || !!linhaDeNomes(l, ctx);
   const casaAlguem = (l) => { const r = lerAssinatura(l, ctx.usuarios, ctx); return r.ids.length > 0 || r.ambiguos.length > 0; };
@@ -1288,11 +1498,16 @@ function lerBloco(bloco, ctx, indice, opcoes = {}) {
   let pessoas;
   let assinaturaUsada = '';
   if (campos.equipe || mencoes.length) {
-    const remetente = cab ? casarUsuario(cab.remetente, ctx.usuarios) : null;
-    pessoas = definirEquipe(campos.equipe, mencoes, remetente && !remetente.contaCompartilhada ? remetente : null, ctx);
+    /* Com a equipe dita, uma linha solta que é só gente ainda diz quem escreveu, quando a mensagem veio sem remetente. */
+    let assinantes = [];
+    for (const cand of candidatas.concat(depoisDoStatus, doPreambulo)) {
+      const r = lerAssinatura(cand, ctx.usuarios, ctxEu);
+      if (r.ids.length && !r.texto && !r.ambiguos.length) { assinantes = r.ids; break; }
+    }
+    pessoas = definirEquipe(campos.equipe, mencoes, quem, assinantes, ctx);
   } else {
-    const sel = escolherAssinatura(candidatas.concat(depoisDoStatus, doPreambulo), ctx);
-    pessoas = definirPessoas(sel, ctx);
+    const sel = escolherAssinatura(candidatas.concat(depoisDoStatus, doPreambulo), ctxEu);
+    pessoas = definirPessoas(sel, quem, ctx);
     assinaturaUsada = sel.assinatura;
   }
   const ehAssinatura = (l, lista) => (assinaturaUsada ? l === assinaturaUsada || lista.includes(l) : false);
@@ -1362,8 +1577,9 @@ function lerLista(bloco, linhas, cru, ctx) {
   const outras = linhas.slice(1).filter((l) => !ehMarcadorDeLista(l) && !ehSaudacao(l));
   const limpa = (l) => semNegrito(semMarcador(l));
   const candidatas = outras.slice().reverse().map(limpa).filter(pareceAssinatura).concat(bloco.preambulo.slice().reverse().map(limpa).filter(pareceAssinatura));
-  const sel = escolherAssinatura(candidatas, ctx);
-  const pessoas = definirPessoas(sel, ctx);
+  const quem = quemEscreveu(bloco, ctx);
+  const sel = escolherAssinatura(candidatas, contextoDoEu(quem, ctx));
+  const pessoas = definirPessoas(sel, quem, ctx);
   const obsComuns = outras.map(limpa).filter((l) => l && l !== sel.assinatura && !candidatas.includes(l));
   const itens = marcadas.map((linha) => {
     let texto = compactar(semNegrito(semMarcador(linha)));
@@ -1558,12 +1774,14 @@ function lerTextoLivre(bloco, todas, cru, ctx) {
 
   /* O "é" de "amanhã é tarde" fica solto depois que a data e o turno saem. */
   const tipoTexto = compactar(corpo).replace(/^[\s,;:\-]+|[\s,;:\-]+$/g, '').replace(/^[éeÉE]\s+(?=\S)/, '');
+  const quem = quemEscreveu(bloco, ctx);
+  const ctxEu = contextoDoEu(quem, ctx);
+  const assinaturas = assinaturaLinha ? [assinaturaLinha] : bloco.preambulo.slice().reverse().map((l) => semNegrito(semMarcador(l))).filter(pareceAssinatura);
   let pessoas;
-  if (mencoes.length) pessoas = definirEquipe('', mencoes, null, ctx);
-  else {
-    const sel = escolherAssinatura(assinaturaLinha ? [assinaturaLinha] : bloco.preambulo.slice().reverse().map((l) => semNegrito(semMarcador(l))).filter(pareceAssinatura), ctx);
-    pessoas = definirPessoas(sel, ctx);
-  }
+  if (mencoes.length) {
+    const r = assinaturaLinha ? lerAssinatura(assinaturaLinha, ctx.usuarios, ctxEu) : null;
+    pessoas = definirEquipe('', mencoes, quem, r && r.ids.length && !r.texto && !r.ambiguos.length ? r.ids : [], ctx);
+  } else pessoas = definirPessoas(escolherAssinatura(assinaturas, ctxEu), quem, ctx);
   const item = montarItem({
     data, quando: q ? q.quando : null, turno: q ? q.turno : null, ate: q ? q.ate : null, sequencia,
     periodo: 'dia', horaInicio: q ? q.hora : null, horaFim: q ? q.horaFim : null,
@@ -1584,22 +1802,32 @@ function lerTextoLivre(bloco, todas, cru, ctx) {
  * Desde dezembro de 2026 entende as três variantes em uso no grupo (GRUPO-DEZ-2026, seções 2 e 3): a hora e o quando na
  * linha da Data ou no Período (lerQuando), o valor do campo na linha de baixo, o Local em várias linhas (uma parada por
  * linha), o veículo pelos apelidos da frota e "carona na 02", a Equipe pelo campo ("Felipe/Fran", "Clebi e Nena"), pelas
- * menções com @ ("@Éder @ryan", "@eu" é quem postou) ou por uma lista de nomes solta, "Status: a realizar" escrito, e os
+ * menções com @ ("@Éder @ryan", "@eu" é quem escreveu) ou por uma lista de nomes solta, "Status: a realizar" escrito, e os
  * marcadores "-", "*", "*-" e "•" misturados.
+ * Quem escreveu, quem vai e quem agendou (GRUPO-DEZ-2026, seção 6, pontos 1 a 4):
+ * - o remetente de cada mensagem é o do cabeçalho copiado com data e hora, ou a linha com o nome do contato em cima do
+ *   título ("Fulana Green", depois "Bom dia" e a assinatura); mensagem seguida do mesmo remetente herda o nome;
+ * - "eu" é o remetente quando ele casa com uma pessoa; conta compartilhada ou nome que não casa deixa o próprio nome
+ *   no texto da equipe, com aviso; quem cola nunca é o "eu", só quem digita dentro do app (`ctx.escrita`);
+ * - equipe sem assinatura, sem campo Equipe e sem menção fica vazia: quem cola ou digita não entra por padrão;
+ * - quem agendou é o remetente: pessoa vira `criadoPor`; conta compartilhada ou desconhecido fica em `autorTexto`, com
+ *   `criadoPor` nulo. Sem cabeçalho próprio, vale quem assinou dentro da mensagem e depois o remetente herdado. Só a
+ *   mensagem sem remetente nenhum fica com `ctx.usuario` em `criadoPor`.
  * @param {string} texto o que foi colado
  * @param {{hoje:string, tipos?:object[], veiculos?:object[], usuarios?:object[], clientes?:object[], lugares?:object[],
- *   usuario?:{id:string, perfil:string}|null, criarServico?:boolean|number|string, horasDoPeriodo?:Function, agoraMin?:number}} ctx
+ *   usuario?:{id:string, perfil:string}|null, escrita?:boolean, criarServico?:boolean|number|string, horasDoPeriodo?:Function, agoraMin?:number}} ctx
  *   hoje é obrigatório (ISO local). usuarios deve trazer `apelidos` e `contaCompartilhada`, e incluir as contas
- *   compartilhadas para a ambiguidade de "Rafa" aparecer. veiculos deve trazer `apelidos` (dados.veiculosAtivos() já
- *   traz). usuario é quem está colando e criarServico o valor de dados.pode('criarServico'); com capacidade plena a
- *   assinatura antiga casada vira criadoPor e responsáveis, senão vai para autorTexto e criadoPor é quem colou. Com o
- *   campo Equipe ou menções, os casados são os responsáveis e criadoPor é quem postou (o remetente do cabeçalho
- *   copiado, senão quem cola). horasDoPeriodo(iso, periodo, setorId) é regras.horasDoPeriodo; sem ela, as faixas padrão
+ *   compartilhadas para a ambiguidade de "Rafa" aparecer e para o remetente "Natal Green Decor" ser reconhecido como
+ *   conta. veiculos deve trazer `apelidos` (dados.veiculosAtivos() já traz). usuario é quem está com o app na mão;
+ *   escrita diz que foi ele quem digitou o texto ("Escrever como no grupo"), e então ele é quem escreveu; sem ela o texto
+ *   foi colado e ele é só quem colou. criarServico não é mais lido (a regra que dependia dele saiu em dezembro de 2026).
+ *   horasDoPeriodo(iso, periodo, setorId) é regras.horasDoPeriodo; sem ela, as faixas padrão
  *   do seed. agoraMin (util.agoraMin()) é o relógio de quem cola: dá a hora de um "agora" de hoje e deixa a caixa Em
  *   andamento de um serviço que ainda não começou virar A realizar; sem ele o "agora" usa o relógio do aparelho e a
  *   regra da caixa vale só para data futura. lugares é dados.LUGARES, opcional, para o check-in casar também pelo rótulo.
  * @returns {{registros:{campos:object, avisos:string[], clienteSugerido:{id:string, nome:string, endereco:object|null}|null,
- *   assinatura:string, autorId:string|null, confianca:'alta'|'media'|'baixa', ambiguos:{pedaco:string, candidatos:string[]}[],
+ *   assinatura:string, autorId:string|null, remetente:string, autorDe:'remetente'|'remetente_anterior'|'assinatura'|'quem_escreve'|'quem_cola',
+ *   confianca:'alta'|'media'|'baixa', ambiguos:{pedaco:string, candidatos:string[]}[],
  *   suposicoes:string[], equipeLidaDe:'equipe'|'mencoes'|'assinatura'|'', tipoParecido:{id:string, nome:string}|null,
  *   sequencia:{texto:string}|null}[], presencas:{userId:string|null, assinatura:string, lugar:string, lugarTexto:string, hora:string|null,
  *   confianca:'alta'|'media', mensagemOriginal:string}[], avisos:string[], statusSolto:string|null}}
@@ -1610,19 +1838,27 @@ function lerTextoLivre(bloco, todas, cru, ctx) {
  *   null (e então `veiculoId` é null). `sequencia` vem quando a mensagem dizia "na sequência de ...": o texto fica nas
  *   observações, `depoisDeId` nasce null e a conferência escolhe o serviço (regras.inserirNaSequencia), sem hora
  *   inventada. `tipoParecido` é o tipo do cadastro que emprestou setor e duração a um tipo escrito em texto livre.
+ *   `remetente` é o nome de quem mandou a mensagem, como veio ('' quando não veio); `autorDe` diz de onde saiu quem
+ *   agendou; `autorId` é a pessoa identificada como autora (null quando ficou em texto ou com quem colou).
  *   confianca: 'alta' veio do modelo, 'media' de uma lista, 'baixa' de texto livre. ambiguos: pedaços da assinatura que
  *   casaram com mais de uma pessoa; nada deve ser gravado com ambiguidade aberta. avisos (do topo) são os blocos que não
  *   viraram registro; statusSolto é o status de um bloco só de caixas, para atualizar um registro existente.
  */
 export function lerMensagens(texto, ctx = {}) {
   const c = Object.assign({ hoje: util.hojeISO() }, ctx || {});
-  const blocos = cortarBlocos(limpar(texto));
+  const blocos = cortarBlocos(limpar(texto), c.usuarios);
   const registros = [];
   const presencas = [];
   const avisos = [];
   let statusSolto = null;
   if (!blocos.length) return { registros, presencas, avisos: ['Cole a mensagem do grupo na caixa de texto'], statusSolto };
+  /* Mensagens seguidas do mesmo remetente: o WhatsApp só mostra o nome em cima da primeira. A que veio sem nome é de
+     quem mandou a anterior, e fica marcada como herdada (uma assinatura dentro dela ainda vence, em definirAutor). */
+  let ultimoRemetente = '';
   blocos.forEach((bloco, i) => {
+    if (bloco.cabecalho && bloco.cabecalho.remetente) ultimoRemetente = bloco.cabecalho.remetente;
+    else if (bloco.remetente) ultimoRemetente = bloco.remetente.nome;
+    else if (bloco.titulo && ultimoRemetente) bloco.remetente = { nome: ultimoRemetente, herdado: true };
     const r = lerBloco(bloco, c, i);
     for (const item of r.itens) registros.push(item);
     for (const p of r.presencas) presencas.push(p);

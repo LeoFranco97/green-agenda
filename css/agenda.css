@@ -27,7 +27,16 @@
    O JS escreve top, height, left e width nos blocos e a altura das colunas
    (horas * pph); o CSS cuida do resto. Os atributos que o CSS reconhece nas
    colunas: [data-fechado] (coluna estreita e esmaecida), [data-hoje]
-   (cabeçalho com o número em oliva) e a classe .grade-col-neutra. */
+   (cabeçalho com o número em oliva) e a classe .grade-col-neutra.
+
+   Rodada de 15/12/2026 (docs/redesign/GRUPO-DEZ-2026.md, seção 6, ponto 6):
+   - a faixa "Sem hora marcada" (.grade-topo, .grade-semhora, .grade-pilula e
+     .grade-semhora-mais, seção 3b): serviço por período ou de dia todo não é
+     mais bloco do tamanho da coluna, é pílula na faixa presa no topo. A faixa
+     tem duas disposições, escritas pelo JS em data-disposicao: "linha" na
+     coluna única (uma linha, que rola para o lado no celular) e "pilha" nas
+     visões de várias colunas;
+   - o cabeçalho do Calendário nunca corta o título (seção 6b). */
 
 /* ==================================================================
    1. Contêiner e rolagem
@@ -362,6 +371,27 @@ button.grade-cab-col:hover { background: var(--fundo-2); cursor: pointer; }
     min-width: var(--larg-col);
   }
 }
+
+/* As células da faixa "Sem hora marcada" (seção 3b) dividem a largura com as
+   mesmas regras do cabeçalho, uma a uma e com a mesma especificidade, para as
+   duas fileiras do topo baterem com as colunas de baixo. Mexeu numa, mexe na
+   outra. */
+.grade-semhora > .grade-semhora-col {
+  flex: 0 0 var(--larg-col);
+  width: var(--larg-col);
+}
+.grade[data-colunas="1"] .grade-semhora-col { flex: 1 1 auto; width: auto; }
+@media (min-width: 720px) {
+  .grade-semhora > .grade-semhora-col {
+    flex: 1 1 0;
+    width: auto;
+    min-width: var(--larg-col);
+  }
+}
+@media (min-width: 1024px) {
+  .grade[data-colunas="7"] .grade-semhora-col, .grade[data-modo="semana"] .grade-semhora-col { min-width: 120px; }
+  .grade[data-modo="semana"] .grade-semhora > .grade-semhora-col[data-fechado] { flex: 0.6 1 0; min-width: 72px; }
+}
 @media (min-width: 1024px) {
   .grade { --pph: 72px; --larg-col: 180px; }
   .grade[data-colunas="5"], .grade[data-colunas="6"], .grade[data-colunas="7"], .grade[data-colunas="8"],
@@ -655,6 +685,199 @@ button.grade-cab-col:hover { background: var(--fundo-2); cursor: pointer; }
 .mais-blocos:hover { background: var(--fundo-3); }
 
 /* ==================================================================
+   3b. Faixa "Sem hora marcada"
+   (docs/redesign/GRUPO-DEZ-2026.md, seção 6, ponto 6)
+   ================================================================== */
+
+/* Manhã, tarde, dia todo, primeiro horário e "depois das" não têm hora: na
+   grade viravam um bloco do tamanho da coluna e empurravam tudo para o "+N".
+   Agora moram aqui, acima das horas, uma pílula por serviço. O topo inteiro
+   (cabeçalhos e faixa) fica preso junto, para a faixa não sumir quando a grade
+   abre rolada para a hora de agora. O envoltório só existe quando há pílula;
+   sem nenhuma, o DOM é o de sempre e nada aqui se aplica. */
+.grade-topo {
+  position: sticky;
+  top: 0;
+  z-index: 6;
+  background: var(--card);
+}
+.grade-topo > .grade-cabs { position: relative; top: auto; }
+
+.grade-semhora {
+  display: flex;
+  align-items: stretch;
+  background: var(--card);
+  border-bottom: 1px solid var(--borda);
+}
+/* O nome da faixa mora no canto, na coluna da calha de horas, e fica preso à
+   esquerda como ela: "Sem hora", em duas linhas, na medida dos 44 px. O nome
+   inteiro está no aria-label da faixa e no title do canto. */
+.grade-semhora-canto {
+  position: sticky;
+  left: 0;
+  z-index: 7;
+  flex: none;
+  width: var(--gutter);
+  display: flex;
+  align-items: flex-start;
+  justify-content: flex-end;
+  padding: 10px 6px 0 0;
+  background: var(--card);
+  border-right: 1px solid var(--borda);
+  font-size: var(--t-13);
+  font-weight: 600;
+  line-height: 1.15;
+  color: var(--texto-2);
+  text-align: right;
+}
+/* Mesmo recuo lateral do cabeçalho (8 px): com flex-basis 0 a base de cada
+   item é borda mais padding, e as duas fileiras precisam da mesma base. */
+.grade-semhora-col {
+  min-width: 0;
+  padding: 6px 8px;
+  border-left: 1px solid var(--borda);
+  overflow: hidden;
+}
+.grade-semhora-col[data-primeira] { border-left: 0; }
+.grade-semhora-col[data-neutra] { background: var(--fundo-2); }
+
+/* A lista de pílulas de uma coluna. Largura 0 com mínimo de 100 %: o texto das
+   pílulas (que não quebra) fica fora da conta de largura da coluna. Sem isso,
+   sete pílulas compridas alargariam a grade inteira e ela rolaria para o lado. */
+.grade-semhora-lista {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  width: 0;
+  min-width: 100%;
+}
+
+/* A pílula fala a língua do bloco: cartão claro, fio de 1 px e a cor do setor
+   na barra de 3 px à esquerda. Duas linhas na coluna estreita: em cima o
+   quando e o tipo, embaixo o carro e as iniciais da equipe. */
+.grade-pilula {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 1px;
+  min-width: 0;
+  max-width: 100%;
+  min-height: 28px;
+  padding: 3px 6px 3px 7px;
+  background: var(--card);
+  border: 1px solid var(--borda);
+  border-left: 3px solid var(--cor-setor, var(--borda-forte));
+  border-radius: 4px;
+  color: var(--texto);
+  font: inherit;
+  font-size: var(--t-13);
+  line-height: 1.3;
+  text-align: left;
+  overflow: hidden;
+  cursor: pointer;
+}
+.grade-pilula:hover { background: var(--fundo-2); }
+/* A célula recorta o que passa dela, então o anel de foco vai por dentro. */
+.grade-pilula:focus-visible, .grade-semhora-mais:focus-visible { outline-offset: -2px; }
+.grade-pilula-l1, .grade-pilula-l2 {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  max-width: 100%;
+  white-space: nowrap;
+  overflow: hidden;
+}
+.grade-pilula-quando { flex: none; font-weight: 600; font-variant-numeric: tabular-nums; }
+.grade-pilula-tipo { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.grade-pilula-l2 { color: var(--texto-2); font-variant-numeric: tabular-nums; }
+.grade-pilula-carro { display: inline-flex; align-items: center; gap: 4px; min-width: 0; }
+.grade-pilula-carro .inicial { width: 16px; height: 16px; font-size: var(--t-12); }
+.grade-pilula-carro-nome { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+/* De carona o carro não é reservado: o círculo vira contorno, sem a cor cheia. */
+.grade-pilula-carro[data-carona] .inicial {
+  background: transparent;
+  color: var(--texto-2);
+  box-shadow: inset 0 0 0 1px var(--borda-forte);
+}
+.grade-pilula-equipe { flex: none; max-width: 60%; overflow: hidden; text-overflow: ellipsis; letter-spacing: 0.02em; }
+/* Um respiro a mais quando o grupo muda (de Manhã para Tarde, de Tarde para Dia todo). */
+.grade-pilula[data-inicio-grupo] { margin-top: 4px; }
+
+/* Estados, pela forma, como no bloco. */
+.grade-pilula.status-em-andamento { background: var(--st-em-andamento-suave); border-left-color: var(--dourado); }
+.grade-pilula-encerrada { opacity: 0.55; }
+.grade-pilula-encerrada.status-nao-realizado .grade-pilula-l1,
+.grade-pilula-cancelada .grade-pilula-l1 { text-decoration: line-through; }
+.grade-pilula-cancelada { opacity: 0.45; }
+.grade-pilula-conflito { box-shadow: inset 0 0 0 1px var(--erro); }
+.grade-pilula-conflito .grade-pilula-l1 > .icone { flex: none; color: var(--erro); }
+.grade-pilula .ponto-sync { position: absolute; top: 4px; right: 4px; }
+
+/* "+N": o resto dos serviços sem hora daquela coluna; abre a lista do dia.
+   Mesmo desenho do "+N" da grade (.mais-blocos). */
+.grade-semhora-mais {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 28px;
+  padding: 0 8px;
+  border: 1px dashed var(--borda-forte);
+  border-radius: 4px;
+  background: var(--fundo-2);
+  color: var(--texto);
+  font: inherit;
+  font-size: var(--t-13);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.grade-semhora-mais:hover { background: var(--fundo-3); }
+
+/* Coluna única (visão Dia e ficha do veículo): as pílulas correm em uma linha,
+   cada uma em uma linha de texto. No desktop elas encolhem para caber; em tela
+   de toque têm largura própria e a linha rola para o lado, sem barra. */
+.grade-semhora[data-disposicao="linha"] .grade-semhora-lista {
+  flex-direction: row;
+  align-items: stretch;
+  gap: 6px;
+  overflow-x: auto;
+  overscroll-behavior-x: contain;
+  scrollbar-width: none;
+}
+.grade-semhora[data-disposicao="linha"] .grade-semhora-lista::-webkit-scrollbar { display: none; }
+.grade-semhora[data-disposicao="linha"] .grade-pilula {
+  flex: 0 1 auto;
+  flex-direction: row;
+  align-items: center;
+  gap: 8px;
+  max-width: 320px;
+}
+.grade-semhora[data-disposicao="linha"] .grade-pilula-l1 { flex: 1 1 auto; }
+.grade-semhora[data-disposicao="linha"] .grade-pilula-l2 { flex: none; max-width: 50%; }
+.grade-semhora[data-disposicao="linha"] .grade-pilula[data-inicio-grupo] { margin-top: 0; margin-left: 8px; }
+.grade-semhora[data-disposicao="linha"] .grade-semhora-mais { flex: none; }
+
+/* Tela de toque: alvo de 44 px. Nas visões de várias colunas o JS deixa uma
+   linha só por célula (a pílula, ou a contagem que abre a lista), então a
+   faixa inteira não passa de 56 px de altura. */
+.grade[data-toque] .grade-pilula,
+.grade[data-toque] .grade-semhora-mais { min-height: 44px; }
+.grade[data-toque] .grade-semhora-mais { min-width: 44px; }
+.grade[data-toque] .grade-semhora[data-disposicao="linha"] .grade-pilula { flex: none; max-width: min(280px, 78vw); }
+
+/* A lista do dia aberta pelo "+N": a linha que diz de que dia e de que coluna. */
+.semhora-folha-sub {
+  margin: 0 0 var(--e3);
+  font-size: var(--t-14);
+  line-height: 1.4;
+  color: var(--texto-2);
+  font-variant-numeric: tabular-nums;
+}
+
+/* ==================================================================
    4. Fita da semana (celular, 7.6)
    ================================================================== */
 .fita-semana {
@@ -848,6 +1071,30 @@ button.grade-cab-col:hover { background: var(--fundo-2); cursor: pointer; }
   .mes-dia-lista .mes-dia-mais { color: var(--texto-2); border-left-color: transparent; font-weight: 600; }
   .mes-cab { padding: 6px 8px; }
   .fita-semana { display: none; }
+}
+
+/* ==================================================================
+   6b. Cabeçalho do Calendário: o título nunca corta
+   (docs/redesign/GRUPO-DEZ-2026.md, seção 6, ponto 6)
+   ================================================================== */
+
+/* "Calen..." aparecia no desktop de janela estreita: título, seletor de visão,
+   navegação de datas, Filtros, Avisos e sino somam cerca de 900 px, e a faixa
+   do título e a dos controles encolhiam juntas. Duas travas:
+   - o título não encolhe; quem cede é a faixa de controles (.cab-secundarias),
+     que já sabe rolar. No celular essa regra existia desde o lote 6
+     (css/componentes.css); aqui ela passa a valer em toda largura, só no
+     cabeçalho do Calendário, que é o que tem o seletor de visão;
+   - src/agenda.js mede o cabeçalho montado e, quando os controles não cabem,
+     desce a navegação de datas para a segunda faixa (.cab-linha), como no
+     celular e no tablet. A regra de cima fica como rede de segurança. */
+#cabecalho .cab-tela:has(.seletor-visao) .cab-corpo { flex: none; }
+
+@media (min-width: 1024px) {
+  /* Na segunda faixa do desktop a navegação fica junta, à esquerda, debaixo do
+     título: sem isto o rótulo esticava e o "Hoje" ia parar na outra ponta. */
+  #cabecalho:has(.seletor-visao) .cab-linha .nav-datas-rotulo { flex: 0 1 auto; }
+  #cabecalho:has(.seletor-visao) .cab-linha .btn-hoje { margin-left: var(--e2); }
 }
 
 /* ==================================================================

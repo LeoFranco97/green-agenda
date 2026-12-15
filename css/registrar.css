@@ -955,3 +955,24 @@
 .conferencia-chip-lugar[data-lugar="galpao"] { --cor-lugar: var(--set-ent); }
 .conferencia-chip-lugar[data-lugar="rua"] { --cor-lugar: var(--set-cor); }
 .conferencia-chip-lugar[data-lugar="outro"] { --cor-lugar: var(--info); }
+
+/* Mensagem antiga colada (GRUPO-DEZ-2026 6.5): a opção do topo da conferência
+   que grava como concluídos os serviços de dias que já passaram. Fica acima
+   dos cartões, com a caixa de marcar de 44 px de sempre. */
+.conferencia-passados {
+  margin-bottom: var(--e3);
+  padding: var(--e2) var(--e3);
+  border: 1px solid var(--borda-forte);
+  border-radius: var(--r-s);
+  background: var(--fundo-2);
+}
+
+.conferencia-passados .marcar { align-items: flex-start; padding: 10px 0; font-weight: 600; line-height: 1.35; }
+.conferencia-passados .marcar > span:last-child { padding-top: 1px; }
+
+.conferencia-passados-nota {
+  margin: 0 0 var(--e2) 34px;
+  font-size: var(--t-13);
+  line-height: 1.4;
+  color: var(--texto-2);
+}

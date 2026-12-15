@@ -13,8 +13,14 @@
    Nunca devolve index.html para requisição que não seja de navegação.
    VERSAO é escrita à mão a cada deploy. */
 
-const VERSAO = 'green-agenda-v10';
-/* -v9 desde 15/12/2026: esquema 6 e a rodada do grupo de dezembro
+const VERSAO = 'green-agenda-v11';
+/* -v11 desde 15/12/2026: ajustes do teste com as mensagens reais do grupo
+   (GRUPO-DEZ-2026.md, seção 6): autoria e equipe ao colar, opção de gravar os
+   dias passados como concluídos, faixa "Sem hora marcada" no Calendário e
+   cartão sem equipe. Nenhum arquivo novo no pré-cache.
+   -v10 desde 15/12/2026: só a troca da chave, para descartar qualquer cópia
+   antiga guardada durante a publicação.
+   -v9 desde 15/12/2026: esquema 6 e a rodada do grupo de dezembro
    (docs/redesign/GRUPO-DEZ-2026.md): tela de agendar no modelo do grupo, tela
    Carros, ciente, fechar o dia e o botão Agendar na barra inferior. Nenhum
    arquivo novo no pré-cache: tudo mora nos módulos e nas folhas que já

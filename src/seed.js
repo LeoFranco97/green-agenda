@@ -163,7 +163,7 @@ const APELIDOS = {
   u_rafaela: ['Rafa'],
   u_eber: ['Éber'],
   u_marilene: ['Marilene Cordeiro', 'Nena'],
-  u_cleibiane: ['Cleibe', 'Clebi'],
+  u_cleibiane: ['Cleibe', 'Clebi', 'Clebiane'],
   u_joaomarcelo: ['Marcelo', 'João Marcelo'],
   u_maria: ['Maria', 'Mari']
 };

@@ -68,6 +68,17 @@
    - o botão de criar passou a se chamar "Agendar" e mora na barra inferior e
      na lateral (src/ui.js); o botão flutuante saiu.
 
+   Ajustes do teste com as mensagens reais (GRUPO-DEZ-2026, seção 6, pontos 6
+   e 7), também de 15/12/2026:
+   - Calendário: serviço sem hora marcada saiu da grade de horas e foi para a
+     faixa "Sem hora marcada" (src/grade.js); o "+N" dela abre a lista do dia,
+     montada aqui em abrirSemHoraDoDia. A navegação de datas desce para a
+     segunda faixa quando não cabe ao lado do título, em vez de cortar
+     "Calendário";
+   - cartão de serviço sem equipe: no lugar do avatar de quem agendou entra o
+     marcador neutro "Sem equipe". Quem agendou sai de nomeDeQuemAgendou, que
+     só repassa para agendamento.textoAgendadoPor, a regra única da autoria.
+
    Convenções internas:
    - A tela Calendário monta o cabeçalho com montarCabecalho e escreve no alvo
      um envoltório [data-visao] onde a visão do modo é renderizada por
@@ -165,7 +176,10 @@ const BOM_EXCEL = String.fromCharCode(0xfeff);
 const estadoTela = {
   busca: '', paginas: 1, abaServicos: null, expandidos: [], decisaoAberta: false, reordenar: false, ordemTemp: [], atalhosLigados: false, ondeTrocar: false,
   /* Rodada de dezembro: as duas faixas de Hoje abertas por inteiro, e os carros com a rota aberta no celular. */
-  cienteAberto: false, fecharAberto: false, carrosAbertos: []
+  cienteAberto: false, fecharAberto: false, carrosAbertos: [],
+  /* Cabeçalho do Calendário: se a navegação de datas coube ao lado do título e, quando não coube, a largura que
+     faltava, para o redimensionar da janela saber a hora de tentar de novo. */
+  navCalendario: { naFaixa: true, precisa: 0 }
 };
 
 /* ================================================================== */
@@ -601,6 +615,9 @@ export function registrarTelasAgenda() {
       if (rota !== '#/hoje' && rota !== '#/meu-dia') { estadoTela.ondeTrocar = false; estadoTela.cienteAberto = false; estadoTela.fecharAberto = false; }
       if (!rota.startsWith('#/carros')) estadoTela.carrosAbertos = [];
     });
+    /* O roteador só redesenha quando a janela troca de faixa (celular, desktop, painel). Dentro do desktop, a
+       navegação de datas do Calendário cabe ou não cabe ao lado do título conforme a largura: isto confere de novo. */
+    window.addEventListener('resize', util.debounce(reverNavDoCalendario, 150));
   }
 }
 
@@ -751,12 +768,25 @@ export function telaAgenda(ctx) {
   const desktop = ehDesktop();
   const nav = navDatas({ modo, data });
 
-  const cab = ui.montarCabecalho({
+  /* O título não corta (GRUPO-DEZ-2026, seção 6, ponto 6): no desktop a navegação de datas tenta a faixa do título
+     e, se não couber (janela estreita, "Recursos, veículos", semana que vira o mês, filtros e avisos ligados), desce
+     para a segunda faixa, que é onde ela já mora no celular e no tablet. A medida é a do próprio cabeçalho montado. */
+  const montarCab = (navNaFaixa) => ui.montarCabecalho({
     titulo: 'Calendário',
-    acoesSecundarias: seletorVisaoHTML(modo, eixo) + (desktop ? nav : ''),
+    acoesSecundarias: seletorVisaoHTML(modo, eixo) + (navNaFaixa ? nav : ''),
     acoes: botaoFiltrosHTML(u, filtros) + botaoAvisosHTML(u, util.hojeISO()),
-    extra: desktop ? '' : '<div class="cab-linha">' + nav + '</div>'
+    extra: navNaFaixa ? '' : '<div class="cab-linha">' + nav + '</div>'
   });
+  let cab = montarCab(desktop);
+  estadoTela.navCalendario = { naFaixa: desktop, precisa: 0 };
+  if (desktop && cab) {
+    const falta = faltaNaFaixaDoCabecalho(cab);
+    if (falta > 0) {
+      const tela = cab.querySelector('.cab-tela');
+      estadoTela.navCalendario = { naFaixa: false, precisa: (tela ? tela.clientWidth : 0) + falta + FOLGA_NAV_CALENDARIO };
+      cab = montarCab(false);
+    }
+  }
   if (cab) ligarCabecalhoAgenda(cab, u, { modo, data, eixo, filtros, query });
 
   if (alvo.id === 'conteudo') alvo.classList.toggle('sem-margem', comGrade);
@@ -777,6 +807,35 @@ export function telaAgenda(ctx) {
   });
   montarFabNovo(u, data);
   if (ehDesktop()) ligarAtalhos(u, { modo, data, eixo });
+}
+
+/** Folga, em px, para a navegação não ficar indo e voltando de faixa quando a janela está no limite. */
+const FOLGA_NAV_CALENDARIO = 16;
+
+/**
+ * Quantos px faltam para os controles do cabeçalho (.cab-secundarias) caberem inteiros na faixa do título; 0 quando
+ * cabem. A faixa de controles é a que cede (css/agenda.css trava o título), então o que falta é o que ela rola.
+ * @param {HTMLElement} cab @returns {number}
+ */
+function faltaNaFaixaDoCabecalho(cab) {
+  const sec = cab ? cab.querySelector('.cab-secundarias') : null;
+  const titulo = cab ? cab.querySelector('.cab-titulo') : null;
+  if (!sec) return 0;
+  const controles = Math.max(0, sec.scrollWidth - sec.clientWidth);
+  const cortado = titulo ? Math.max(0, titulo.scrollWidth - titulo.clientWidth) : 0;
+  const falta = controles + cortado;
+  return falta > 1 ? falta : 0;
+}
+
+/** Ao redimensionar dentro do desktop: redesenha o Calendário quando a navegação deixa de caber, ou volta a caber. */
+function reverNavDoCalendario() {
+  if (!String(window.location.hash || '').startsWith('#/agenda') || !ehDesktop()) return;
+  const cab = document.getElementById('cabecalho');
+  const tela = cab ? cab.querySelector('.cab-tela') : null;
+  if (!tela || !tela.querySelector('.seletor-visao')) return;
+  const nav = estadoTela.navCalendario;
+  const mudou = nav.naFaixa ? faltaNaFaixaDoCabecalho(cab) > 0 : (nav.precisa > 0 && tela.clientWidth >= nav.precisa);
+  if (mudou) ui.rerender();
 }
 
 function ligarCabecalhoAgenda(cab, u, estado) {
@@ -819,9 +878,34 @@ function callbacksGrade(u, eixo) {
     aoAbrirBloco: (id) => ui.irPara('#/servico/' + id),
     aoAbrirConflito: (id) => ui.irPara('#/servico/' + id + '?foco=conflito'),
     aoAbrirMais: (ids) => agendamento.abrirMaisBlocos(ids),
+    aoAbrirSemHora: (info) => abrirSemHoraDoDia(info, u, !!eixo),
     aoMenuRapido: (id) => agendamento.abrirMenuRapido(id),
     aoSoltar: (info) => { soltarBloco(info, u, eixo); }
   };
+}
+
+/**
+ * A lista do dia dos serviços sem hora marcada, aberta pelo "+N" da faixa do topo da grade (GRUPO-DEZ-2026, seção 6,
+ * ponto 6): todos os da coluna, agrupados por Manhã, Tarde e Dia todo, na ordem da faixa.
+ * @param {{ids:string[], data:string, colunaId:string|null, titulo:string}} info @param {object} u @param {boolean} porRecurso a coluna é um carro, uma equipe ou uma pessoa
+ */
+function abrirSemHoraDoDia(info, u, porRecurso) {
+  const lista = (info.ids || []).map((id) => dados.agendamentoPorId(id)).filter((a) => a && dados.visivel(a, u));
+  if (!lista.length) return;
+  const grupos = grade.GRUPOS_SEM_HORA
+    .map((g) => ({ rotulo: g.rotulo, itens: lista.filter((a) => grade.grupoSemHora(a) === g.id) }))
+    .filter((g) => g.itens.length);
+  const onde = [ehISO(info.data) ? maiusculaInicial(util.fmtDataExtensa(info.data)) : '', porRecurso ? info.titulo : '', plural(lista.length, 'serviço', 'serviços')]
+    .filter(Boolean).join(' · ');
+  const corpo = '<p class="semhora-folha-sub">' + esc(onde) + '</p>' + grupos.map((g) =>
+    '<div class="secao-titulo periodo-cab">' + esc(g.rotulo) + '</div>' +
+    g.itens.map((a) => agendamento.cartaoServico(a, { variante: 'lista' })).join('')).join('');
+  const { el, fechar } = ui.abrirSheet({ titulo: 'Sem hora marcada', corpo });
+  ui.delegar(el, '[data-acao]', 'click', (acao, alvo) => {
+    if (acao.startsWith('ui:')) return;
+    fechar();
+    agendamento.executarAcao(acao, alvo.getAttribute('data-id'), { para: alvo.getAttribute('data-valor') });
+  });
 }
 
 function descreverConflitos(conflitos) {
@@ -888,7 +972,8 @@ async function soltarBloco(info, u) {
 /** Minuto da rolagem inicial (7.3): hoje, 45 min antes de agora; outro dia, o primeiro serviço ou a abertura. */
 function minutoInicial(data, lista, setores) {
   if (data === util.hojeISO()) return util.agoraMin() - MINUTOS_ANTES_AGORA;
-  const primeiro = (lista || []).filter((a) => a.horaInicio).sort(porHora)[0];
+  /* Só serviço com hora marcada puxa a rolagem: "manhã" e "dia todo" moram na faixa do topo, não numa hora. */
+  const primeiro = (lista || []).filter((a) => a.horaInicio && !grade.semHoraMarcada(a)).sort(porHora)[0];
   if (primeiro) return min(primeiro.horaInicio) - 30;
   const h = regras.horarioDoDia(data, setores && setores.length === 1 ? setores[0] : undefined);
   return h ? min(h.de) : 8 * 60;
@@ -1828,6 +1913,10 @@ function conflitosRecursos(data, colunas, eixo) {
       for (let j = i + 1; j < ativos.length; j++) {
         const x = ativos[i];
         const y = ativos[j];
+        /* Sem hora marcada não choca por definição: "manhã" e "dia todo" são faixa de referência, e o registro com
+           hora aproximada nunca passa de aviso (regras, DIRECAO-2 2.2). Sem isto, todo bloco com hora da mesma coluna
+           de um serviço "dia todo" amanhecia marcado de vermelho. */
+        if (grade.semHoraMarcada(x) || grade.semHoraMarcada(y)) continue;
         if (!regras.sobrepoe(min(x.horaInicio), min(x.horaFim), min(y.horaInicio), min(y.horaFim))) continue;
         marcar(x, { recurso: col.tipoRecurso, id: col.id, rotulo: col.titulo, motivo: 'sobreposicao', comId: y.id, comTexto: regras.descricaoCurta(y), severidade: 'conflito' });
         marcar(y, { recurso: col.tipoRecurso, id: col.id, rotulo: col.titulo, motivo: 'sobreposicao', comId: x.id, comTexto: regras.descricaoCurta(x), severidade: 'conflito' });
@@ -2019,19 +2108,49 @@ function grupoHoraDe(a) {
   return min(a.horaInicio) < 13 * 60 ? 'manha' : 'tarde';
 }
 
-/** Quem faz: o primeiro responsável, senão quem registrou. No grupo, quem posta é quem faz (F8). */
-function donoDoRegistro(a) {
-  return (a.responsaveis || [])[0] || a.criadoPor || '';
+/**
+ * Quem executa: a primeira pessoa da equipe (responsáveis e membros da equipe cadastrada). Vazio quando a equipe está
+ * vazia. Quem agendou não entra aqui: no grupo quem posta nem sempre é quem faz, e mostrar o avatar de quem agendou
+ * num serviço sem equipe fazia parecer que era ele o executor (GRUPO-DEZ-2026, seção 6, ponto 7).
+ * @param {object} a @returns {string} id do usuário ou ''
+ */
+function executorDoServico(a) {
+  return dados.equipeDoServico(a)[0] || '';
 }
 
-/** Nome curto de quem faz, com recuo para a equipe alocada e para o nome assinado na mensagem colada. */
-function nomeDoAutor(a) {
-  const id = donoDoRegistro(a);
+/** O texto livre da equipe: quem vai e não está no cadastro ("Felipe/Fran" que o leitor não casou). */
+const equipeLivreDe = (a) => String((a && a.responsavelTexto) || '').trim();
+
+/**
+ * O nome de quem agendou o serviço, para o "agendado por" do cartão e para a faixa "Você foi marcado". A regra mora
+ * num lugar só, agendamento.textoAgendadoPor (a mesma da ficha e da conferência): o autor em texto (`autorTexto`, o
+ * remetente da mensagem do grupo que é conta compartilhada ou não está no cadastro) e, sem ele, o nome curto de quem
+ * criou (`criadoPor`, que pode ser nulo em serviço colado).
+ * @param {object} a @param {{foraDaEquipe?:boolean}} [opcoes] `foraDaEquipe` devolve '' quando quem agendou também vai
+ * @returns {string} "Herti", "Cortinas Green Decor" ou ''
+ */
+function nomeDeQuemAgendou(a, opcoes = {}) {
+  return agendamento.textoAgendadoPor(a, { soNome: true, foraDaEquipe: !!opcoes.foraDaEquipe }) || '';
+}
+
+/** Nome de quem faz, para o cabeçalho do agrupamento por pessoa: a pessoa, a equipe cadastrada ou o texto livre. */
+function nomeDeQuemFaz(a) {
+  const id = executorDoServico(a);
   const p = id ? dados.usuarioPorId(id) : null;
-  if (p) return nomeCurto(p.nome);
+  if (p) return dados.nomeNaEquipe(p) || nomeCurto(p.nome);
   const equipe = a.equipeId ? dados.equipePorId(a.equipeId) : null;
   if (equipe) return equipe.apelido || equipe.nome;
-  return String(a.autorTexto || '').trim() || 'Equipe';
+  return equipeLivreDe(a) || 'Sem equipe';
+}
+
+/**
+ * O marcador neutro do lugar do avatar quando o serviço não tem ninguém do cadastro na equipe: círculo de contorno
+ * tracejado, sem foto e sem iniciais de pessoa. O texto ("Sem equipe", ou a equipe escrita à mão) está na linha da
+ * equipe do cartão; aqui fica só no title.
+ */
+function marcaSemEquipeHTML(a) {
+  const livre = equipeLivreDe(a);
+  return '<span class="feed-sem-equipe" aria-hidden="true" title="' + esc(livre ? 'Equipe fora do cadastro: ' + livre : 'Sem equipe') + '">' + icone('usuarios', 16) + '</span>';
 }
 
 const ehMeu = (a, u) => !!u && (a.criadoPor === u.id || regras.expandirPessoas(a).has(u.id));
@@ -2192,6 +2311,7 @@ function carroDoCartao(a) {
  * A equipe do cartão, com o sinal em quem já deu ciente (GRUPO-DEZ-2026 4.4): o visto na frente do nome é o que o
  * joinha do grupo nunca registrou. Quem agendou e também vai conta como ciente; quando a equipe é só essa pessoa não
  * há a quem avisar, e o sinal não aparece. O nome de quem não é do cadastro entra no fim, sem sinal.
+ * Sem ninguém, nem do cadastro nem escrito à mão, devolve o marcador "Sem equipe".
  * @param {object} a @returns {{texto:string, html:string, pessoas:object[]}} `pessoas` é dados.cientesDe(a)
  */
 function equipeDoCartao(a) {
@@ -2204,7 +2324,9 @@ function equipeDoCartao(a) {
     fala: p.nome + (sozinho ? '' : (p.ciente ? ', ciente' : ', ainda sem ciente'))
   }));
   if (solto) itens.push({ nome: solto, sinal: false, fala: solto });
-  if (!itens.length) return { texto: '', html: '', pessoas };
+  /* Equipe vazia é dita com todas as letras, no marcador tracejado: o cartão não deixa o lugar em branco nem põe
+     quem agendou no lugar de quem executa (GRUPO-DEZ-2026, seção 6, ponto 7). Vale em Hoje, no Quadro e em Carros. */
+  if (!itens.length) return { texto: 'Sem equipe', html: '<span class="feed-item-equipe feed-item-sem-equipe">Sem equipe</span>', pessoas };
   const html = '<span class="feed-item-equipe">' + icone('usuarios', 14) + itens.map((x) =>
     '<span class="feed-pessoa"' + (x.sinal ? ' data-ciente' : '') + '>' + (x.sinal ? icone('check', 12) : '') + esc(x.nome) + '</span>').join('') + '</span>';
   return { texto: 'Equipe: ' + itens.map((x) => x.fala).join('; '), html, pessoas };
@@ -2234,11 +2356,14 @@ function darCiente(id, u) {
   ui.toastDesfazer('Ciente registrado', { ms: MS_DESFAZER, aoDesfazer: () => { regras.desfazerCiente(id, u.id); } });
 }
 
-/** "agendado por Herti": só quando quem agendou não está na equipe, que é o despacho do grupo (GRUPO-DEZ-2026 1.3). */
-function textoDeQuemAgendou(a, pessoas) {
-  const criador = a.criadoPor ? dados.usuarioPorId(a.criadoPor) : null;
-  if (!criador || (pessoas || []).some((p) => p.usuarioId === criador.id)) return '';
-  return 'agendado por ' + nomeCurto(criador.nome);
+/**
+ * "agendado por Herti": só quando quem agendou não está na equipe, que é o despacho do grupo (GRUPO-DEZ-2026 1.3).
+ * A autoria vem de nomeDeQuemAgendou: autor em texto (remetente fora do cadastro ou conta compartilhada) aparece
+ * sempre, menos quando é o mesmo nome escrito à mão na equipe.
+ */
+function textoDeQuemAgendou(a) {
+  const nome = nomeDeQuemAgendou(a, { foraDaEquipe: true });
+  return nome ? 'agendado por ' + nome : '';
 }
 
 function chipStatusFeedHTML(a, u) {
@@ -2274,15 +2399,16 @@ function botaoPassoFeedHTML(a, u) {
  */
 function cartaoFeedHTML(a, u, opcoes = {}) {
   const op = Object.assign({ porPessoa: false }, opcoes || {});
-  const pessoa = dados.usuarioPorId(donoDoRegistro(a));
-  const quem = nomeDoAutor(a);
+  /* O avatar é de quem executa. Sem ninguém do cadastro na equipe, entra o marcador neutro, nunca quem agendou. */
+  const executor = executorDoServico(a);
+  const pessoa = executor ? dados.usuarioPorId(executor) : null;
   const quando = quandoDoCartao(a);
   const titulo = dados.nomeDoServico(a);
   const cliente = dados.nomeDoCliente(a);
   const local = localDoCartao(a);
   const carro = carroDoCartao(a);
   const equipe = equipeDoCartao(a);
-  const agendou = textoDeQuemAgendou(a, equipe.pessoas);
+  const agendou = textoDeQuemAgendou(a);
   const info = dados.STATUS_SIMPLES[dados.statusSimples(a.status)];
   const sub = [cliente, local].filter(Boolean).map((t) => esc(t));
   const rota = [carro.html, equipe.html].filter(Boolean);
@@ -2290,7 +2416,7 @@ function cartaoFeedHTML(a, u, opcoes = {}) {
   /* No agrupamento por pessoa o avatar sai (o nome já é o cabeçalho do grupo) e entra a barra do setor. */
   const marca = op.porPessoa
     ? '<span class="feed-item-barra" aria-hidden="true"></span>'
-    : '<span class="feed-item-avatar">' + (pessoa ? ui.avatar(pessoa) : '<span class="avatar" aria-hidden="true" title="' + esc(quem) + '">' + esc(util.iniciais(quem)) + '</span>') + '</span>';
+    : '<span class="feed-item-avatar">' + (pessoa ? ui.avatar(pessoa) : marcaSemEquipeHTML(a)) + '</span>';
   /* Um botão principal por cartão: enquanto a pessoa não disse que viu, é o Ciente; depois, o próximo passo. */
   const passo = devoCiente(a, u, equipe.pessoas) ? botaoCienteHTML(a) : botaoPassoFeedHTML(a, u);
   return '<article class="feed-item setor-' + esc(a.setorId || '') + ' ' + esc(info.classe) + '" data-servico="' + esc(a.id) + '">' +
@@ -2328,22 +2454,26 @@ function gruposPorHoraHTML(lista, u) {
 
 /**
  * Por pessoa: o serviço aparece debaixo de cada pessoa da equipe, porque quem agenda nem sempre executa e a equipe
- * tem mais de um nome (GRUPO-DEZ-2026 1.3). Sem equipe, vale quem registrou. Quem está em campo vem primeiro.
+ * tem mais de um nome (GRUPO-DEZ-2026 1.3). Equipe escrita à mão vira um grupo com esse texto; sem equipe nenhuma, o
+ * serviço vai para o grupo "Sem equipe", no fim, e não para o nome de quem agendou. Quem está em campo vem primeiro.
  */
 function gruposPorPessoaHTML(lista, u) {
   const grupos = new Map();
-  const por = (chave, nome, a) => {
-    if (!grupos.has(chave)) grupos.set(chave, { nome, itens: [] });
+  const por = (chave, nome, a, semEquipe) => {
+    if (!grupos.has(chave)) grupos.set(chave, { nome, itens: [], semEquipe: !!semEquipe });
     grupos.get(chave).itens.push(a);
   };
   for (const a of lista) {
     const ids = dados.equipeDoServico(a);
-    if (ids.length) for (const id of ids) por(id, dados.nomeNaEquipe(id) || nomeDoAutor(a), a);
-    else por(donoDoRegistro(a) || 'sem_pessoa:' + nomeDoAutor(a), nomeDoAutor(a), a);
+    const livre = equipeLivreDe(a);
+    if (ids.length) for (const id of ids) por(id, dados.nomeNaEquipe(id) || nomeDeQuemFaz(a), a);
+    else if (livre) por('equipe_livre:' + util.normalizar(livre), livre, a);
+    else por('sem_equipe', 'Sem equipe', a, true);
   }
   const emCampo = (itens) => itens.some((a) => a.status === 'em_andamento' || a.status === 'a_caminho');
-  const ordenados = Array.from(grupos.values()).map((g) => ({ nome: g.nome, itens: g.itens.slice().sort(porHora) }))
-    .sort((x, y) => (emCampo(y.itens) ? 1 : 0) - (emCampo(x.itens) ? 1 : 0) || x.nome.localeCompare(y.nome, 'pt-BR'));
+  const ordenados = Array.from(grupos.values()).map((g) => ({ nome: g.nome, semEquipe: g.semEquipe, itens: g.itens.slice().sort(porHora) }))
+    .sort((x, y) => (x.semEquipe ? 1 : 0) - (y.semEquipe ? 1 : 0) ||
+      (emCampo(y.itens) ? 1 : 0) - (emCampo(x.itens) ? 1 : 0) || x.nome.localeCompare(y.nome, 'pt-BR'));
   return ordenados.map((g) => grupoFeedHTML(g.nome, plural(g.itens.length, 'registro', 'registros'), listaFeedHTML(g.itens, u, { porPessoa: true }))).join('');
 }
 
@@ -2493,13 +2623,13 @@ function faixaCienteHTML(u) {
   const mostrados = aberta ? pendentes : pendentes.slice(0, MAX_LINHAS_FAIXA);
   const linhas = mostrados.map((a) => {
     const nome = dados.nomeDoServico(a);
-    const criador = a.criadoPor ? dados.usuarioPorId(a.criadoPor) : null;
+    const agendou = nomeDeQuemAgendou(a);
     const detalhe = [dados.nomeDoCliente(a), localDoCartao(a), carroDoCartao(a).texto].filter(Boolean).join(' · ');
     const quando = quandoComDia(a);
     return '<li class="hoje-faixa-item">' +
       '<button type="button" class="hoje-faixa-corpo" data-acao="abrir" data-id="' + esc(a.id) + '" aria-label="' + esc(['Abrir', nome, quando, detalhe].filter(Boolean).join(', ')) + '">' +
         '<span class="hoje-faixa-quando">' + esc(quando) +
-          (criador ? '<span class="hoje-faixa-por">' + esc(nomeCurto(criador.nome) + ' agendou') + '</span>' : '') + '</span>' +
+          (agendou ? '<span class="hoje-faixa-por">' + esc(agendou + ' agendou') + '</span>' : '') + '</span>' +
         '<span class="hoje-faixa-nome">' + esc(nome) + '</span>' +
         (detalhe ? '<span class="hoje-faixa-detalhe">' + esc(detalhe) + '</span>' : '') +
       '</button>' +
@@ -3370,7 +3500,7 @@ function trechoCarroHTML(t) {
         '<span class="carros-trecho-quando">' + esc(quando) + estadoDoTrechoHTML(a) + '</span>' +
         '<span class="carros-trecho-nome">' + esc(nome) + '</span>' +
         linhasLocal.map((l) => '<span class="carros-trecho-local">' + esc(l) + '</span>').join('') +
-        (equipe.html || '<span class="carros-trecho-local">Sem equipe marcada</span>') +
+        equipe.html +
       '</span>' +
     '</button>' +
     (t.caronas.length ? '<ul class="carros-caronas">' + t.caronas.map(caronaHTML).join('') + '</ul>' : '') +

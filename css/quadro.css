@@ -340,8 +340,10 @@
 .quadro-numero[data-zero] .quadro-numero-valor {
   color: var(--texto-3);
 }
-/* "Sem ciente" é o único tracejado da tela: serviço em que alguém da equipe
-   ainda não confirmou que viu. */
+/* "Sem ciente" é o único número tracejado: serviço em que alguém da equipe
+   ainda não confirmou que viu. O outro tracejado da tela é o marcador "Sem
+   equipe" do cartão de serviço (css/hoje.css), e os dois dizem a mesma coisa:
+   falta alguém fechar isto. */
 .quadro-num-sem-ciente {
   --quadro-cor: transparent;
   border: 2px dashed var(--borda-forte);
