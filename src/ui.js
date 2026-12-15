@@ -769,6 +769,7 @@ function marcarNavAtual() {
 function chaveNavDe(rota) {
   const r = String(rota || '');
   /* Hoje ocupou o lugar de Meu dia (DIRECAO-2 4.6): #/meu-dia ainda responde, redirecionando, e marca o mesmo item. */
+  if (r.startsWith('#/visao')) return 'visao';
   if (r.startsWith('#/hoje') || r.startsWith('#/meu-dia')) return 'hoje';
   if (r.startsWith('#/carros')) return 'carros';
   /* Criar e editar serviço marcam o botão Agendar, que no celular mora na barra inferior. Vem antes de
@@ -972,6 +973,9 @@ export function montarCabecalho(opcoes) {
    desconhecida. Hoje entrou no lugar de Meu dia; #/registrar não mora aqui,
    porque é o botão primário, não um destino da lista. */
 const ITENS_NAV = {
+  /* A Visão geral (15/12/2026, docs/redesign/VISAO-GERAL.md, seção 2): o dia de todo mundo em uma tela, só para quem
+     tem a capacidade visaoGeral. O recuo é Hoje, enquanto a rota não estiver registrada. */
+  visao: { rotulo: 'Visão geral', curto: 'Geral', icone: 'grade', rota: '#/visao', alternativa: '#/hoje' },
   hoje: { rotulo: 'Hoje', icone: 'casa', rota: '#/hoje', alternativa: '#/meu-dia' },
   servicos: { rotulo: 'Serviços agendados', curto: 'Serviços', icone: 'lista', rota: '#/servicos/proximos', alternativa: () => '#/agenda/lista/' + util.hojeISO() },
   agenda: { rotulo: 'Calendário', icone: 'calendario', rota: '#/agenda' },
@@ -1072,6 +1076,8 @@ function botaoAgendarNavHTML() {
  * pode criar serviço. Medido em 360 px: cinco colunas de 68 px, e o rótulo mais largo ("Serviços", 13 px) pede 56.
  */
 function itensPrincipais(usuario) {
+  /* Quem tem a Visão geral ganha o sexto item, na frente: Geral, Hoje, Agendar, Carros, Serviços, Conta. */
+  if (dados.pode('visaoGeral', usuario)) return ['visao', 'hoje', 'carros', 'servicos', 'conta'];
   return ['hoje', 'carros', 'servicos', 'conta'];
 }
 
@@ -1079,6 +1085,7 @@ function itensPrincipais(usuario) {
 function itensLaterais(usuario) {
   if (ehPerfilCampo(usuario)) return ['hoje', 'carros', 'servicos'];
   const lista = ['hoje', 'carros', 'servicos', 'agenda'];
+  if (dados.pode('visaoGeral', usuario)) lista.unshift('visao');
   if (dados.pode('cadastros', usuario)) lista.push('disponibilidade', 'tipos');
   if (dados.pode('verRecursos', usuario)) lista.push('recursos');
   return lista;
@@ -1116,7 +1123,8 @@ export function montarNav(usuario) {
   if (inferior) {
     const itens = itensPrincipais(usuario).map((chave) => itemNavHTML(chave, { curto: true }));
     /* O Agendar fica no meio de cinco: depois de Hoje, antes de Carros. Sem ele a barra tem quatro destinos iguais. */
-    if (podeAgendar) itens.splice(1, 0, botaoAgendarNavHTML());
+    /* Com seis itens (Visão geral na frente) ele entra na posição 2, para continuar no meio. */
+    if (podeAgendar) itens.splice(itens.length > 4 ? 2 : 1, 0, botaoAgendarNavHTML());
     inferior.innerHTML = itens.join('');
     inferior.setAttribute('data-itens', String(itens.length));
     inferior.hidden = false;

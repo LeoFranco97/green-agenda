@@ -1,0 +1,1765 @@
+/* Green Agenda, módulo estilo: css/visao.css
+   A aba Visão geral (#/visao), direção em docs/redesign/VISAO-GERAL.md
+   (15/12/2026). Só classes geral-*: o prefixo visao- é do Calendário
+   (css/agenda.css). Nenhum hex: só tokens de css/tokens.css e color-mix sobre
+   eles.
+
+   Regras da tela:
+   - cor tem um trabalho só, o estado do serviço (classes geral-p-*);
+   - forma tem um trabalho só: bloco é hora marcada, fita é período;
+   - nenhum bloco tem sombra, e só a linha do tempo tem superfície própria;
+   - tudo alinhado à esquerda, numerais tabulares na tela inteira.
+
+   Índice:
+   1. Raiz, largura e barra inferior de seis itens
+   2. Controles de período e chips de filtro
+   3. Pintura do estado, marcas e círculo do carro
+   4. Faixa de números e medidor do dia
+   5. Palco (as duas zonas) e blocos da coluna da direita
+   6. Linha do tempo
+   7. Matriz da semana e lista alternativa
+   8. Gráficos da semana
+   9. Dica
+   10. Celular */
+
+/* ==================================================================
+   1. Raiz, largura e barra inferior de seis itens
+   ================================================================== */
+.geral {
+  width: 100%;
+  margin: 0 auto;
+  padding-top: var(--e2);
+  font-variant-numeric: tabular-nums;
+  --geral-col: 144px;
+  --geral-raia: 28px;
+}
+/* base.css trava todo filho de #conteudo em 1040 px com o seletor de id; a
+   Visão geral pede 1320 e repete o seletor para vencer, como o Quadro faz. */
+#conteudo:not(.sem-margem) > .geral { max-width: 1320px; }
+/* O cabeçalho acompanha a largura da tela quando carrega os controles, para o
+   título nascer na mesma vertical do primeiro número. */
+@media (min-width: 1200px) {
+  .geral { padding-top: 0; }
+  #cabecalho .cab-tela:has(.geral-controles) { max-width: calc(1320px + var(--e6) * 2); }
+  #cabecalho .cab-secundarias:has(.geral-controles) { margin-left: var(--e5); }
+}
+/* Seis itens na barra de baixo (Geral, Hoje, Agendar, Carros, Serviços,
+   Conta): em 360 px cada coluna tem 57 px e "Serviços" em 13 px pede 56. O
+   rótulo desce um degrau para não encostar. */
+#nav-inferior[data-itens="6"] .nav-item { font-size: var(--t-12); }
+#nav-inferior[data-itens="6"] { padding-left: calc(var(--e1) + var(--seg-esq)); padding-right: calc(var(--e1) + var(--seg-dir)); }
+
+.geral-link {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--e1);
+  min-height: 32px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--acao);
+  font: inherit;
+  font-size: var(--t-13);
+  font-weight: 600;
+  text-align: left;
+  cursor: pointer;
+  text-decoration: underline;
+  text-decoration-color: color-mix(in srgb, var(--acao) 35%, transparent);
+  text-underline-offset: 3px;
+}
+.geral-link:hover { text-decoration-color: var(--acao); }
+
+/* ==================================================================
+   2. Controles de período e chips de filtro
+   ================================================================== */
+.geral-controles {
+  display: flex;
+  align-items: center;
+  gap: var(--e3);
+  min-width: 0;
+}
+/* O segmento: um contorno só, e o item pressionado em oliva suave com o
+   contorno da ação. Serve ao período e ao eixo da linha do tempo. */
+.geral-seg {
+  flex: none;
+  display: inline-flex;
+  align-items: stretch;
+  gap: 0;
+  height: 36px;
+  border-radius: var(--r-s);
+  background: var(--card);
+  box-shadow: inset 0 0 0 1px var(--borda-forte);
+}
+.geral-seg > button {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 0 var(--e3);
+  border: 0;
+  border-radius: var(--r-s);
+  background: transparent;
+  color: var(--texto-2);
+  font: inherit;
+  font-size: var(--t-14);
+  font-weight: 600;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.geral-seg > button:hover { color: var(--texto); }
+.geral-seg > button[aria-pressed="true"] {
+  background: var(--oliva-suave);
+  color: var(--acao);
+  box-shadow: inset 0 0 0 1.5px var(--acao);
+}
+.geral-outro-dia { display: none !important; }
+.geral-nav-data {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+}
+.geral-nav-data .btn-icone { width: 36px; height: 36px; }
+.geral-data-rotulo {
+  min-width: 112px;
+  height: 36px;
+  padding: 0 var(--e2);
+  border: 0;
+  border-radius: var(--r-s);
+  background: none;
+  color: var(--texto);
+  font: inherit;
+  font-size: var(--t-14);
+  font-weight: 600;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.geral-data-rotulo:hover { background: var(--fundo-2); }
+/* Abaixo de 1200 px os controles saem do cabeçalho e viram a primeira linha
+   do conteúdo, colada no topo ao rolar. */
+.geral > .geral-controles {
+  position: sticky;
+  top: 0;
+  z-index: 6;
+  margin: 0 0 var(--e3);
+  padding: var(--e1) 0 var(--e2);
+  background: var(--fundo);
+}
+
+.geral-filtros {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--e2);
+  margin: 0 0 var(--e3);
+}
+/* A partir de 1200 px os chips moram no cabeçalho, ao lado do período: ligar
+   um filtro não empurra a página. O título tem prioridade ("Visão ge..." é
+   pior que um chip com reticências), e até 1439 px a faixa aperta os recuos
+   para os dois chips caberem; o que ainda sobrar rola na própria faixa. */
+#cabecalho .geral-filtros { flex-wrap: nowrap; margin: 0 0 0 var(--e1); }
+#cabecalho .geral-chip span { max-width: 120px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+#cabecalho .cab-tela:has(.geral-controles) .cab-corpo { flex: none; }
+@media (min-width: 1200px) and (max-width: 1439px) {
+  #cabecalho .cab-secundarias:has(.geral-filtros) { margin-left: var(--e3); gap: var(--e1); }
+  #cabecalho .cab-secundarias:has(.geral-filtros) .geral-controles { gap: var(--e1); }
+  #cabecalho .cab-secundarias:has(.geral-filtros) .geral-seg > button { padding: 0 10px; }
+  #cabecalho .cab-secundarias:has(.geral-filtros) .geral-data-rotulo { min-width: 0; padding: 0 var(--e1); }
+  #cabecalho .geral-filtros { gap: var(--e1); }
+  #cabecalho .geral-chip { padding: 0 var(--e2) 0 10px; gap: 4px; }
+}
+.geral-chip {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 32px;
+  padding: 0 10px 0 var(--e3);
+  border: 1px solid var(--acao);
+  border-radius: var(--r-pill);
+  background: var(--oliva-suave);
+  color: var(--acao);
+  font: inherit;
+  font-size: var(--t-13);
+  font-weight: 600;
+  cursor: pointer;
+}
+.geral-chip::after { content: ""; position: absolute; inset: -6px 0; }
+.geral-chip:hover { background: var(--card); }
+
+/* ==================================================================
+   3. Pintura do estado, marcas e círculo do carro
+   ================================================================== */
+/* Os tokens de status não se separam sozinhos (ΔE 4,6 entre concluído e não
+   realizado para deuteranopia), então cada estado é pintura: vazado, cheio
+   claro com texto escuro, cheio escuro com texto claro e hachurado. */
+.geral-p-agendado {
+  --pt-fundo: var(--card);
+  --pt-fio: var(--st-confirmado);
+  --pt-texto: var(--texto);
+  --pt-marca: var(--st-confirmado);
+}
+.geral-p-em_andamento {
+  --pt-fundo: var(--st-em-andamento);
+  --pt-fio: var(--alerta);
+  --pt-texto: var(--oliva-escuro);
+  --pt-marca: var(--alerta);
+}
+.geral-p-concluido {
+  --pt-fundo: var(--st-concluido);
+  --pt-fio: var(--st-concluido);
+  --pt-texto: var(--texto-inverso);
+  --pt-marca: var(--st-concluido);
+}
+.geral-p-nao_realizado {
+  --pt-fundo: var(--erro-suave);
+  --pt-fio: var(--st-nao-realizado);
+  --pt-texto: var(--texto);
+  --pt-marca: var(--st-nao-realizado);
+  --pt-img: repeating-linear-gradient(135deg, transparent 0 5px, color-mix(in srgb, var(--st-nao-realizado) 30%, transparent) 5px 6px);
+}
+/* "Ficou aberto" como categoria do gráfico da semana: vazado com o contorno
+   vermelho e a borda esquerda grossa, o mesmo sinal das barras. */
+.geral-p-aberto {
+  --pt-fundo: var(--card);
+  --pt-fio: var(--st-atrasado);
+  --pt-texto: var(--texto);
+  --pt-marca: var(--st-atrasado);
+}
+
+.geral-marca {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 12px;
+  height: 12px;
+  color: var(--pt-marca, currentColor);
+}
+.geral-marca .icone { stroke-width: 2.5; }
+.geral-m-agendado i {
+  width: 8px;
+  height: 8px;
+  border: 1.5px solid currentColor;
+  border-radius: var(--r-pill);
+}
+.geral-m-ciente i {
+  width: 12px;
+  height: 8px;
+  border: 1.5px dashed currentColor;
+  border-radius: 2px;
+}
+
+.geral-carro {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 16px;
+  border-radius: var(--r-pill);
+  background: var(--cor-carro, var(--texto-3));
+  color: var(--texto-inverso);
+  font-size: 11px;
+  font-weight: 700;
+  line-height: 1;
+}
+.geral-carro-carona {
+  background: var(--card);
+  color: var(--texto);
+  box-shadow: none;
+  border: 1.5px dashed var(--cor-carro, var(--texto-3));
+}
+.geral-carros { display: inline-flex; gap: 3px; }
+.geral-avatares .avatar { width: 24px; height: 24px; font-size: 11px; border-color: var(--fundo); }
+
+/* ==================================================================
+   4. Faixa de números e medidor do dia
+   ================================================================== */
+.geral-numeros {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  margin: 0 0 var(--e5);
+  padding-bottom: var(--e4);
+  border-bottom: 1px solid var(--borda);
+}
+.geral-numero {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  min-width: 0;
+  height: 100px;
+  padding: 0 var(--e5);
+  border: 0;
+  border-left: 1px solid var(--borda);
+  border-radius: 0;
+  background: none;
+  color: var(--texto);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.geral-numero:first-child { padding-left: 0; border-left: 0; }
+.geral-numero-rotulo {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: 16px;
+  font-size: var(--t-12);
+  font-weight: 600;
+  line-height: 16px;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--texto-2);
+}
+.geral-numero:hover .geral-numero-rotulo { color: var(--texto); }
+/* 48 px (40 no celular) não existe na escala de tokens.css, que para em 32. É
+   o mesmo desvio que o Quadro fez em .quadro-numero-valor, pelo mesmo motivo:
+   é o número lido de longe. Nenhum outro desvio de escala nesta tela. */
+.geral-numero-valor {
+  display: block;
+  height: 48px;
+  margin-top: 6px;
+  font-size: 48px;
+  font-weight: 700;
+  line-height: 1;
+  letter-spacing: -0.02em;
+}
+.geral-numero-valor small {
+  font-size: var(--t-16);
+  font-weight: 600;
+  letter-spacing: 0;
+  color: var(--texto-2);
+}
+.geral-numero-apoio {
+  display: flex;
+  align-items: center;
+  gap: var(--e2);
+  width: 100%;
+  height: 24px;
+  margin-top: 6px;
+  font-size: var(--t-13);
+  line-height: 24px;
+  color: var(--texto-2);
+}
+.geral-numero-texto {
+  flex: 0 1 auto;
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+/* Zero não grita; e o único vermelho da faixa é o que alguém precisa resolver. */
+.geral-numero[data-zero] .geral-numero-valor { color: var(--texto-3); }
+.geral-numero[data-tom="erro"] .geral-numero-valor,
+.geral-numero[data-tom="erro"] .geral-numero-rotulo .geral-marca { color: var(--erro); }
+/* O número que está filtrando engrossa o fio que fecha a faixa, embaixo dele. */
+.geral-numero[aria-pressed="true"]::after {
+  content: "";
+  position: absolute;
+  left: var(--e5);
+  right: var(--e5);
+  bottom: calc(-1 * var(--e4) - 1px);
+  height: 3px;
+  background: var(--acao);
+}
+.geral-numero:first-child[aria-pressed="true"]::after { left: 0; }
+.geral-numero[aria-pressed="true"] .geral-numero-rotulo { color: var(--acao); }
+
+.geral-medidor {
+  flex: 1 0 72px;
+  display: flex;
+  gap: 2px;
+  min-width: 72px;
+  max-width: 220px;
+  height: 8px;
+  border-radius: 4px;
+  overflow: hidden;
+}
+.geral-medidor i {
+  min-width: 3px;
+  background-color: var(--pt-fundo);
+  background-image: var(--pt-img, none);
+  box-shadow: inset 0 0 0 1.5px var(--pt-fio);
+}
+.geral-medidor-vazio { background: var(--borda); }
+/* A partir do tablet o medidor ocupa a largura da célula (até 220 px), com o
+   texto logo abaixo: 6 de barra, 2 de vão e 16 de linha são os mesmos 24 px
+   da linha de apoio das outras células. Ao lado do texto ele ficava com 40 px em 1280. */
+@media (min-width: 720px) {
+  .geral-numero-apoio:has(.geral-medidor) {
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 2px;
+    line-height: 16px;
+  }
+  .geral-numero-apoio:has(.geral-medidor) .geral-medidor { flex: none; width: 100%; height: 6px; }
+  .geral-numero-apoio:has(.geral-medidor) .geral-numero-texto { max-width: 100%; }
+}
+
+/* ==================================================================
+   5. Palco (as duas zonas) e blocos da coluna da direita
+   ================================================================== */
+.geral-palco {
+  display: flex;
+  flex-direction: column;
+  gap: var(--e5);
+  min-width: 0;
+}
+
+/* A partir de 1280 px: a linha do tempo à esquerda e, na coluna de 288 px da
+   direita, Agora, Para resolver e A seguir. Entre 1024 e 1279 os blocos descem
+   para três colunas; entre 720 e 1023, duas. Abaixo de 720 vale a ordem do
+   DOM, que é a ordem de leitura do celular. Os blocos se encaixam sozinhos
+   (sem área nomeada), porque nem todo período tem os três. */
+@media (min-width: 720px) {
+  .geral-palco {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: var(--e5);
+    align-items: start;
+  }
+  .geral-tl { grid-column: 1 / -1; grid-row: 1; }
+}
+@media (min-width: 1024px) {
+  .geral-palco { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+}
+@media (min-width: 1280px) {
+  .geral-palco {
+    grid-template-columns: minmax(0, 1fr) 288px;
+    grid-template-rows: auto auto auto 1fr;
+    column-gap: var(--e5);
+    row-gap: 0;
+  }
+  .geral-tl { grid-column: 1; grid-row: 1 / span 4; }
+  .geral-agora, .geral-resolver, .geral-seguir { grid-column: 2; margin-bottom: var(--e5); }
+}
+
+/* Agora, Para resolver e A seguir: sem caixa, direto no fundo, separados por
+   fio e por espaço. O título de bloco tem o fio em cima e 12 px de respiro. */
+.geral-agora, .geral-resolver, .geral-seguir { min-width: 0; }
+.geral-resolver:focus { outline: none; }
+.geral-resolver:focus-visible { outline: 2px solid var(--foco); outline-offset: 4px; border-radius: 2px; }
+.geral-bloco-titulo {
+  margin: 0 0 var(--e1);
+  padding-top: var(--e3);
+  border-top: 1px solid var(--borda);
+  font-size: var(--t-12);
+  font-weight: 600;
+  line-height: 16px;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--texto-2);
+}
+.geral-bloco-vazio {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 36px;
+  font-size: var(--t-13);
+  color: var(--texto-3);
+}
+.geral-tudo-certo .icone { color: var(--ok); }
+.geral-bloco-rodape {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  column-gap: 6px;
+  min-height: 28px;
+  font-size: var(--t-13);
+  color: var(--texto-2);
+}
+.geral-bloco-rodape .geral-link { min-height: 28px; }
+.geral-marcado {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px 6px;
+  margin: 0 0 var(--e3);
+  padding: var(--e2) var(--e3);
+  border: 1.5px dashed var(--acao);
+  border-radius: var(--r-s);
+  font-size: var(--t-13);
+  color: var(--texto);
+}
+.geral-marcado .geral-marca { color: var(--acao); }
+.geral-marcado .geral-link { min-height: 24px; }
+
+/* Um serviço em duas linhas: a equipe em cima, o serviço embaixo. */
+.geral-item {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  grid-template-rows: auto auto;
+  align-content: center;
+  column-gap: var(--e2);
+  row-gap: 2px;
+  width: 100%;
+  min-height: 56px;
+  padding: 6px 0;
+  border: 0;
+  border-bottom: 1px solid var(--borda);
+  border-radius: 0;
+  background: none;
+  color: var(--texto);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.geral-item:hover { background: color-mix(in srgb, var(--fundo-2) 60%, transparent); }
+.geral-item-l1 {
+  grid-column: 1;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  font-size: var(--t-14);
+  line-height: 24px;
+}
+.geral-item-l1 b {
+  min-width: 0;
+  font-weight: 600;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.geral-item-l2 {
+  grid-column: 1;
+  min-width: 0;
+  font-size: var(--t-13);
+  line-height: 18px;
+  color: var(--texto-2);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.geral-item-dir {
+  grid-column: 2;
+  grid-row: 1 / span 2;
+  align-self: start;
+  padding-top: 4px;
+  font-size: var(--t-12);
+  color: var(--texto-2);
+  white-space: nowrap;
+}
+/* O chip de atraso desce para a linha do serviço, para o nome de quem está no serviço não ser cortado. */
+.geral-item-dir-baixo { grid-row: 2; align-self: center; padding-top: 0; }
+.geral-item:has(.geral-item-dir-baixo) .geral-item-l1 { grid-column: 1 / -1; }
+.geral-item-atraso {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  color: var(--erro);
+}
+.geral-item-atraso .icone { width: 12px; height: 12px; }
+.geral-item.geral-s-atrasado { box-shadow: inset 3px 0 0 var(--st-atrasado); padding-left: var(--e2); }
+.geral-mais { min-height: 32px; }
+
+/* A seguir: uma linha de 36 px por serviço. */
+.geral-linha {
+  display: flex;
+  align-items: center;
+  gap: var(--e2);
+  width: 100%;
+  min-height: 36px;
+  padding: 0;
+  border: 0;
+  border-bottom: 1px solid var(--borda);
+  border-radius: 0;
+  background: none;
+  color: var(--texto);
+  font: inherit;
+  font-size: var(--t-13);
+  text-align: left;
+  cursor: pointer;
+}
+.geral-linha:hover { background: color-mix(in srgb, var(--fundo-2) 60%, transparent); }
+.geral-linha-quando { flex: none; min-width: 44px; font-weight: 600; white-space: nowrap; }
+.geral-linha-txt { flex: 1 1 auto; min-width: 0; color: var(--texto-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.geral-linha-txt b { color: var(--texto); font-weight: 600; }
+
+/* Para resolver: sanfona de linhas de 36 px. */
+.geral-pend { border-bottom: 1px solid var(--borda); }
+.geral-pend-pessoas { margin-top: var(--e2); border-top: 1px solid var(--borda); }
+.geral-pend-linha {
+  display: flex;
+  align-items: center;
+  gap: var(--e2);
+  width: 100%;
+  min-height: 36px;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: none;
+  color: var(--texto);
+  font: inherit;
+  font-size: var(--t-14);
+  text-align: left;
+  cursor: pointer;
+}
+.geral-pend-linha:hover { background: color-mix(in srgb, var(--fundo-2) 60%, transparent); }
+.geral-pend-linha > .icone { flex: none; color: var(--texto-3); }
+.geral-pend-linha .geral-m-alerta, .geral-pend-linha .geral-m-aberto { color: var(--erro); }
+.geral-pend-rotulo { flex: 1 1 auto; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.geral-pend-n { flex: none; font-weight: 600; }
+.geral-pend-corpo { padding: 0 0 var(--e2) 20px; }
+.geral-pend-item {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  width: 100%;
+  min-height: 44px;
+  padding: 2px 0;
+  border: 0;
+  border-top: 1px solid var(--borda);
+  border-radius: 0;
+  background: none;
+  color: var(--texto);
+  font: inherit;
+  font-size: var(--t-13);
+  line-height: 18px;
+  text-align: left;
+  cursor: pointer;
+}
+.geral-pend-item:hover { background: color-mix(in srgb, var(--fundo-2) 60%, transparent); }
+.geral-pend-item-txt { min-width: 0; max-width: 100%; color: var(--texto-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.geral-pend-item-txt b { color: var(--texto); font-weight: 600; }
+.geral-pend-item small { font-size: var(--t-12); line-height: 16px; color: var(--texto-3); }
+.geral-pend-pessoa { flex-direction: row; align-items: center; justify-content: flex-start; gap: var(--e2); }
+.geral-pend-pessoa small { margin-left: auto; }
+.geral-pend-grupo { padding-top: 6px; border-top: 1px solid var(--borda); }
+.geral-pend-quem {
+  display: block;
+  font-size: var(--t-12);
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--texto-3);
+}
+.geral-pend-grupo .geral-pend-item { min-height: 32px; border-top: 0; }
+.geral-pend-dia { color: var(--texto-3); }
+.geral-pend-rodape { padding-top: 2px; border-top: 1px solid var(--borda); }
+.geral-folha .geral-item:last-child { border-bottom: 0; }
+
+/* ==================================================================
+   6. Linha do tempo
+   ================================================================== */
+/* A única "folha" da página: superfície, fio e raio, sem sombra. */
+.geral-tl {
+  min-width: 0;
+  border: 1px solid var(--borda);
+  border-radius: var(--r-m);
+  background: var(--card);
+  overflow: hidden;
+}
+.geral-tl-cab {
+  display: flex;
+  align-items: center;
+  gap: var(--e4);
+  min-height: 47px;
+  padding: 0 var(--e4);
+}
+.geral-tl-forma { display: none; }
+/* Entre 1280 e 1439 px a linha do tempo tem de 664 a 823 px e a legenda de
+   oito itens pede 770: as duas amostras de forma sobem para o cabeçalho, no
+   lugar da data (que já está nos controles da página), e a legenda continua
+   com uma linha só. É o que mantém oito pessoas na dobra em 1280 por 720. */
+@media (min-width: 1280px) and (max-width: 1439px) {
+  .geral-tl-cab-desenho .geral-tl-titulo span { display: none; }
+  .geral-tl-cab-desenho .geral-tl-titulo .geral-tl-nota { display: inline; }
+  .geral-tl-cab-desenho .geral-tl-titulo { flex: 0 1 auto; }
+  .geral-tl-forma { display: flex; align-items: center; gap: 10px; margin-right: auto; font-size: var(--t-12); color: var(--texto-2); }
+  .geral-legenda .geral-leg-forma { display: none; }
+}
+.geral-tl-titulo {
+  flex: 1 1 auto;
+  display: flex;
+  align-items: baseline;
+  gap: var(--e2);
+  min-width: 0;
+}
+.geral-tl-titulo h2 {
+  flex: none;
+  font-size: var(--t-16);
+  font-weight: 600;
+  white-space: nowrap;
+}
+.geral-tl-titulo span {
+  min-width: 0;
+  font-size: var(--t-13);
+  color: var(--texto-2);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.geral-tl-titulo .geral-tl-nota { color: var(--alerta); font-weight: 600; }
+.geral-seg-eixo { height: 32px; }
+.geral-seg-eixo > button { font-size: var(--t-13); }
+.geral-tl-lista { flex: none; white-space: nowrap; }
+
+.geral-legenda {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  column-gap: 10px;
+  row-gap: 0;
+  min-height: 28px;
+  padding: 0 var(--e4) var(--e1);
+  font-size: var(--t-12);
+  color: var(--texto-2);
+}
+.geral-leg-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 24px;
+  white-space: nowrap;
+}
+.geral-leg-amostra {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 12px;
+  border: 1.5px solid var(--pt-fio);
+  border-radius: 3px;
+  background-color: var(--pt-fundo);
+  background-image: var(--pt-img, none);
+  color: var(--pt-texto);
+}
+.geral-leg-amostra .geral-marca { width: 8px; height: 8px; color: inherit; }
+.geral-leg-amostra .geral-marca .icone { width: 8px; height: 8px; stroke-width: 3.5; }
+.geral-leg-amostra .geral-m-agendado i { width: 6px; height: 6px; }
+.geral-leg-amostra.geral-s-sem-ciente { border-style: dashed; }
+.geral-leg-fita {
+  flex: none;
+  width: 20px;
+  height: 6px;
+  border: 1.5px solid var(--pt-fio);
+  border-radius: var(--r-pill);
+  background: var(--pt-fundo);
+}
+.geral-leg-fio { width: 1px; height: 14px; background: var(--borda-forte); }
+.geral-legenda .geral-carro { width: 14px; height: 14px; }
+
+.geral-tl-rolagem {
+  overflow-x: auto;
+  overflow-y: hidden;
+  border-top: 1px solid var(--borda);
+  overscroll-behavior-x: contain;
+}
+.geral-tl-grade { position: relative; min-width: 100%; }
+.geral-tl-eixo,
+.geral-tl-linha {
+  display: grid;
+  grid-template-columns: var(--geral-col) minmax(0, 1fr);
+}
+.geral-tl-eixo {
+  height: 27px;
+  border-bottom: 1px solid var(--borda);
+}
+.geral-tl-canto {
+  position: sticky;
+  left: 0;
+  z-index: 4;
+  background: var(--card);
+  box-shadow: 1px 0 0 var(--borda);
+}
+/* 4 px de recuo à direita do trilho, para o anel de foco da última barra não
+   ser cortado pelo overflow da linha do tempo. */
+.geral-tl-horas { position: relative; margin-right: 4px; }
+.geral-tl-hora {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: calc(100% / var(--horas));
+  font-size: var(--t-12);
+  line-height: 26px;
+  color: var(--texto-3);
+  white-space: nowrap;
+  overflow: hidden;
+  container-type: inline-size;
+  container-name: geral-hora;
+}
+.geral-tl-hora b { display: none; margin-left: 4px; font-weight: 400; }
+.geral-tl-hora i { margin-left: 4px; font-style: normal; }
+@container geral-hora (min-width: 48px) {
+  .geral-tl-hora b { display: inline; }
+  .geral-tl-hora i { display: none; }
+}
+/* A pílula com a hora do fio, e o ponto que pulsa devagar na base dela. */
+.geral-tl-pilula {
+  position: absolute;
+  top: 3px;
+  z-index: 2;
+  transform: translateX(-50%);
+  padding: 2px 6px;
+  border-radius: var(--r-pill);
+  background: var(--acao);
+  color: var(--acao-texto);
+  font-size: var(--t-12);
+  font-weight: 600;
+  line-height: 16px;
+}
+.geral-tl-pilula-ini { transform: translateX(-12px); }
+.geral-tl-pilula-fim { transform: translateX(calc(-100% + 12px)); }
+.geral-tl-pilula i {
+  position: absolute;
+  left: 50%;
+  bottom: -8px;
+  width: 8px;
+  height: 8px;
+  margin-left: -4px;
+  border-radius: var(--r-pill);
+  background: var(--acao);
+  box-shadow: 0 0 0 1px var(--card);
+  animation: geral-pulso 2s ease-in-out infinite;
+}
+.geral-tl-pilula-ini i { left: 12px; }
+.geral-tl-pilula-fim i { left: calc(100% - 12px); }
+@keyframes geral-pulso {
+  0%, 100% { transform: scale(1); opacity: 1; }
+  50% { transform: scale(1.5); opacity: 0.55; }
+}
+
+.geral-tl-corpo { position: relative; isolation: isolate; }
+.geral-tl-fundo,
+.geral-tl-frente {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: var(--geral-col);
+  right: 4px;
+  pointer-events: none;
+}
+/* Atrás das linhas: o que está fora do expediente e o fio de cada hora cheia. */
+.geral-tl-fundo { z-index: -1; }
+.geral-tl-fundo::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background-image: linear-gradient(to right, var(--borda) 1px, transparent 1px);
+  background-size: calc(100% / var(--horas)) 100%;
+}
+.geral-tl-fechado { position: absolute; top: 0; bottom: 0; background: var(--fundo); }
+/* Por cima das barras: o fio do agora, na mesma cor do fio do Quadro. */
+.geral-tl-frente { z-index: 2; }
+.geral-tl-agora {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 2px;
+  margin-left: -1px;
+  background: var(--acao);
+  box-shadow: 0 0 0 1px var(--card);
+}
+
+.geral-tl-linha { border-bottom: 1px solid var(--borda); }
+.geral-tl-corpo > .geral-tl-linha:last-of-type { border-bottom: 0; }
+/* O título de grupo não cria camada própria: quem sobe acima do fio do agora
+   é só o texto colado, com fundo, para o fio não riscar o título nem aparecer
+   por baixo da coluna de nomes quando a linha do tempo rola no celular. */
+.geral-tl-grupo {
+  position: relative;
+  height: 24px;
+  border-bottom: 1px solid var(--borda);
+  background: var(--card);
+  box-sizing: border-box;
+}
+.geral-tl-grupo span {
+  position: sticky;
+  left: 0;
+  z-index: 3;
+  display: inline-block;
+  box-sizing: border-box;
+  min-width: var(--geral-col);
+  height: 23px;
+  padding: 0 var(--e4);
+  background: var(--card);
+  font-size: var(--t-12);
+  font-weight: 600;
+  line-height: 23px;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--texto-3);
+  white-space: nowrap;
+}
+.geral-tl-nome {
+  position: sticky;
+  left: 0;
+  z-index: 3;
+  display: flex;
+  align-items: center;
+  gap: var(--e2);
+  min-width: 0;
+  padding: 0 var(--e2) 0 var(--e4);
+  border: 0;
+  border-radius: 0;
+  background: var(--card);
+  box-shadow: 1px 0 0 var(--borda);
+  color: var(--texto);
+  font: inherit;
+  text-align: left;
+}
+button.geral-tl-nome { cursor: pointer; }
+button.geral-tl-nome:hover { background: var(--fundo); }
+button.geral-tl-nome[aria-pressed="true"] { background: var(--oliva-suave); color: var(--acao); }
+button.geral-tl-nome:focus-visible { outline-offset: -2px; }
+.geral-tl-nome-txt {
+  min-width: 0;
+  font-size: var(--t-13);
+  font-weight: 600;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.geral-tl-nome small { font-size: var(--t-12); color: var(--texto-3); }
+.geral-tl-nome-carro {
+  flex-direction: column;
+  align-items: flex-start;
+  justify-content: center;
+  gap: 2px;
+  padding-top: 6px;
+  padding-bottom: 6px;
+}
+.geral-tl-nome-carro .chip { height: 24px; padding: 0 8px 0 4px; }
+.geral-tl-nome-carro .chip .inicial { width: 18px; height: 18px; font-size: var(--t-12); }
+.geral-avatar-vazio {
+  flex: none;
+  width: 28px;
+  height: 28px;
+  border: 1.5px dashed var(--borda-forte);
+  border-radius: var(--r-pill);
+}
+.geral-tl-trilho {
+  position: relative;
+  z-index: 1;
+  align-self: center;
+  height: calc(var(--raias, 1) * var(--geral-raia));
+  /* 4 em cima e 3 embaixo, mais o fio de 1 px da linha: 36 px com uma raia. */
+  margin: 4px 4px 3px 0;
+}
+.geral-tl-linha-link .geral-tl-nome { padding-top: 2px; padding-bottom: 2px; }
+.geral-tl-linha-link .geral-tl-trilho { height: 0; margin: 0; }
+.geral-tl-fora {
+  position: absolute;
+  top: -4px;
+  bottom: -4px;
+  display: flex;
+  align-items: center;
+  padding: 0 var(--e2);
+  background-image: repeating-linear-gradient(135deg, var(--hachura) 0 6px, transparent 6px 12px);
+  font-size: var(--t-12);
+  color: var(--texto-2);
+  overflow: hidden;
+  white-space: nowrap;
+}
+.geral-tl-fora span { padding: 0 4px; border-radius: 2px; background: var(--card); }
+
+/* A barra é a área de toque, do tamanho da raia; quem carrega a pintura é o
+   miolo. Bloco: hora marcada, com o texto dentro. Fita: período, com o texto
+   em cima e a fita baixa embaixo. */
+.geral-barra {
+  position: absolute;
+  top: calc(var(--i, 0) * var(--geral-raia));
+  display: block;
+  height: var(--geral-raia);
+  min-width: 10px;
+  padding: 2px 0;
+  border: 0;
+  border-radius: 4px;
+  background: none;
+  color: var(--texto);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  container-type: inline-size;
+  container-name: geral-barra;
+}
+.geral-b-corpo {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  width: 100%;
+  height: 100%;
+  min-width: 0;
+}
+.geral-bloco .geral-b-corpo {
+  padding: 0 5px;
+  border: 1.5px solid var(--pt-fio);
+  border-radius: 4px;
+  background-color: var(--pt-fundo);
+  background-image: var(--pt-img, none);
+  color: var(--pt-texto);
+  overflow: hidden;
+}
+.geral-bloco .geral-marca { color: inherit; }
+.geral-fita .geral-b-corpo {
+  flex-direction: column;
+  align-items: stretch;
+  justify-content: flex-end;
+  gap: 2px;
+}
+/* O rótulo da fita fica em cima dela, direto na superfície, e por isso pode
+   passar da fita sobre o trecho livre da raia: --folga é a largura da área do
+   rótulo em fitas, calculada no render (folgasDasFitas). A área é o contêiner
+   das consultas de largura, para o que cabe no rótulo ser decidido pelo espaço
+   que ele tem de fato, e não pela fita. Fita no fim do dia ancora a área pela
+   direita. O rótulo é colado à coluna de nomes: no celular, ao arrastar um
+   "Dia todo", o texto acompanha a rolagem em vez de ficar para trás. */
+.geral-b-area {
+  flex: none;
+  display: flex;
+  width: calc(100% * var(--folga, 1));
+  min-width: 0;
+  container-type: inline-size;
+  container-name: geral-barra;
+}
+.geral-fita-dir .geral-b-area {
+  margin-left: calc(100% * (1 - var(--folga, 1)));
+  justify-content: flex-end;
+}
+.geral-b-rotulo {
+  position: sticky;
+  left: var(--geral-col);
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  max-width: calc(100% - 6px);
+  height: 14px;
+}
+.geral-b-faixa {
+  flex: none;
+  height: 6px;
+  border: 1.5px solid var(--pt-fio);
+  border-radius: var(--r-pill);
+  background-color: var(--pt-fundo);
+  background-image: var(--pt-img, none);
+}
+.geral-b-txt {
+  flex: 0 1 auto;
+  min-width: 0;
+  font-size: var(--t-12);
+  font-weight: 600;
+  line-height: 14px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.geral-b-quando { font-weight: 700; }
+.geral-b-cli { font-weight: 400; }
+.geral-fita .geral-b-serv { font-weight: 400; }
+.geral-b-num {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 18px;
+  border: 1px solid var(--borda-forte);
+  border-radius: var(--r-pill);
+  background: var(--card);
+  color: var(--texto);
+  font-size: var(--t-12);
+  font-weight: 600;
+  line-height: 1;
+}
+.geral-fita .geral-b-num { width: 14px; height: 14px; font-size: 10px; }
+/* O texto do não realizado fica sobre uma plaquinha, para a hachura não passar por trás da letra. */
+.geral-bloco.geral-p-nao_realizado .geral-b-txt { padding: 0 3px; border-radius: 2px; background: var(--erro-suave); }
+/* O que cabe no rótulo, pela largura da barra. O que não cabe está na dica e no aria-label. */
+.geral-barra .geral-marca,
+.geral-barra .geral-b-num,
+.geral-barra .geral-b-txt,
+.geral-barra .geral-b-cli,
+.geral-barra .geral-carro { display: none; }
+@container geral-barra (min-width: 28px) {
+  .geral-barra .geral-marca,
+  .geral-barra .geral-b-num { display: inline-flex; }
+  /* Por carro, na barra estreita o número da rota vale mais que a marca. */
+  .geral-barra .geral-marca:has(+ .geral-b-num) { display: none; }
+}
+@container geral-barra (min-width: 48px) {
+  .geral-barra .geral-carro,
+  .geral-barra .geral-marca:has(+ .geral-b-num) { display: inline-flex; }
+}
+/* O nome do serviço vale mais que o carro: o texto entra a partir de 64 px e,
+   no bloco estreito (até 119 px), o círculo do carro sai para o nome ter onde
+   caber ("Instal..." em vez de "In..."). Por carro, o número da rota fica e a
+   marca do estado é que sai até 99 px. O carro está sempre na dica. */
+@container geral-barra (min-width: 64px) {
+  .geral-barra .geral-b-txt { display: block; }
+}
+@container geral-barra (min-width: 64px) and (max-width: 119px) {
+  .geral-bloco .geral-carro { display: none; }
+}
+@container geral-barra (min-width: 64px) and (max-width: 99px) {
+  .geral-bloco .geral-marca:has(+ .geral-b-num) { display: none; }
+}
+@container geral-barra (min-width: 160px) {
+  .geral-barra .geral-b-cli { display: inline; }
+}
+/* Na fita a largura que conta é a da área do rótulo: a palavra do quando vem
+   primeiro, o serviço entra a partir de 150 px e o cliente a partir de 260. */
+.geral-fita .geral-b-serv { display: none; }
+@container geral-barra (min-width: 150px) {
+  .geral-fita .geral-b-serv { display: inline; }
+  .geral-fita .geral-b-cli { display: none; }
+}
+@container geral-barra (min-width: 260px) {
+  .geral-fita .geral-b-cli { display: inline; }
+}
+/* Sinais por cima da pintura. Atrasado e ficou aberto: borda esquerda grossa
+   e contorno vermelho. Falta ciente: o contorno passa a tracejado. */
+.geral-s-atrasado { --pt-fio: var(--st-atrasado); --pt-marca: var(--st-atrasado); }
+.geral-bloco.geral-s-atrasado .geral-b-corpo,
+.geral-fita.geral-s-atrasado .geral-b-faixa { border-left-width: 4px; }
+.geral-bloco.geral-s-sem-ciente .geral-b-corpo,
+.geral-fita.geral-s-sem-ciente .geral-b-faixa { border-style: dashed; }
+.geral-bloco.geral-s-atrasado.geral-s-sem-ciente .geral-b-corpo,
+.geral-fita.geral-s-atrasado.geral-s-sem-ciente .geral-b-faixa { border-left-style: solid; }
+.geral-barra:hover .geral-b-corpo { filter: brightness(0.96); }
+.geral-fora { opacity: 0.25; }
+
+.geral-tl-rodape {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--e1) var(--e2);
+  padding: var(--e2) var(--e4);
+  border-top: 1px solid var(--borda);
+  background: var(--fundo);
+}
+.geral-tl-rodape-titulo {
+  margin-right: var(--e1);
+  font-size: var(--t-12);
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--texto-3);
+}
+.geral-pessoa {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 32px;
+  padding: 0 10px 0 2px;
+  border: 0;
+  border-radius: var(--r-pill);
+  background: none;
+  color: var(--texto);
+  font: inherit;
+  font-size: var(--t-13);
+  font-weight: 600;
+  cursor: pointer;
+}
+.geral-pessoa:hover { background: var(--fundo-2); }
+.geral-tl-vazio {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--e3);
+  padding: var(--e6) var(--e4);
+  border-top: 1px solid var(--borda);
+}
+.geral-tl-vazio-titulo { font-size: var(--t-16); font-weight: 600; }
+.geral-tl .vazio { align-items: flex-start; text-align: left; padding: var(--e6) var(--e4); border-top: 1px solid var(--borda); }
+/* Base sem nenhum serviço: o convite também nasce à esquerda, como o resto da tela. */
+.geral > .vazio { align-items: flex-start; text-align: left; padding: var(--e6) 0; }
+.geral-tl-aviso {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--e1) var(--e3);
+  padding: var(--e2) var(--e4);
+  border-top: 1px solid var(--borda);
+  font-size: var(--t-13);
+  color: var(--texto-2);
+}
+
+/* ==================================================================
+   7. Matriz da semana e lista alternativa
+   ================================================================== */
+.geral-lista-rolagem { overflow-x: auto; border-top: 1px solid var(--borda); }
+.geral-tabela {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: var(--t-13);
+  text-align: left;
+}
+.geral-tabela th,
+.geral-tabela td {
+  padding: 6px var(--e3);
+  border-bottom: 1px solid var(--borda);
+  vertical-align: middle;
+}
+.geral-tabela thead th {
+  font-size: var(--t-12);
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--texto-3);
+  white-space: nowrap;
+}
+.geral-tabela tbody th { font-weight: 600; vertical-align: top; white-space: nowrap; }
+.geral-tabela tbody tr:last-child > * { border-bottom: 0; }
+.geral-lista th:first-child, .geral-lista td:first-child { padding-left: var(--e4); }
+.geral-lista tbody th { padding-top: 12px; }
+.geral-lista td { height: 40px; }
+.geral-lista-vazio { color: var(--texto-3); }
+.geral-lista-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+/* A matriz da semana: mesma superfície e mesma coluna de nomes; uma coluna
+   por dia e uma marca por serviço. Quadrado é hora marcada, pílula é período. */
+.geral-mz {
+  width: 100%;
+  border-collapse: separate;
+  border-spacing: 0;
+  table-layout: fixed;
+  font-size: var(--t-13);
+}
+.geral-mz th, .geral-mz td { padding: 0; border-bottom: 1px solid var(--borda); text-align: left; font-weight: 400; }
+.geral-mz tbody tr:last-child > * { border-bottom: 0; }
+.geral-mz-canto, .geral-mz-nome {
+  position: sticky;
+  left: 0;
+  z-index: 3;
+  width: var(--geral-col);
+  background: var(--card);
+  box-shadow: 1px 0 0 var(--borda);
+}
+.geral-mz-nome { height: 44px; padding: 0 var(--e2) 0 var(--e4) !important; }
+.geral-mz-nome > .geral-tl-nome-txt, .geral-mz-nome > .geral-avatar-vazio { display: inline-block; vertical-align: middle; }
+.geral-mz-nome > .geral-avatar-vazio { margin-right: var(--e2); }
+.geral-mz-pessoa {
+  display: flex;
+  align-items: center;
+  gap: var(--e2);
+  width: calc(100% + var(--e2) + var(--e4));
+  height: 44px;
+  margin: 0 calc(-1 * var(--e2)) 0 calc(-1 * var(--e4));
+  padding: 0 var(--e2) 0 var(--e4);
+  border: 0;
+  border-radius: 0;
+  background: none;
+  color: var(--texto);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.geral-mz-pessoa:hover { background: var(--fundo); }
+.geral-mz-pessoa[aria-pressed="true"] { background: var(--oliva-suave); color: var(--acao); }
+.geral-mz-pessoa:focus-visible { outline-offset: -2px; }
+.geral-mz-dia { height: 28px; border-left: 1px solid var(--borda); }
+.geral-mz-dia button {
+  width: 100%;
+  height: 28px;
+  padding: 0 var(--e2);
+  border: 0;
+  border-radius: 0;
+  background: none;
+  color: var(--texto-3);
+  font: inherit;
+  font-size: var(--t-12);
+  text-align: left;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.geral-mz-dia button:hover { color: var(--texto); text-decoration: underline; text-underline-offset: 3px; }
+.geral-mz-dia button:focus-visible { outline-offset: -2px; }
+.geral-mz-hoje { background: var(--oliva-suave); }
+.geral-mz-dia.geral-mz-hoje button { color: var(--texto); font-weight: 700; }
+.geral-mz-cel { position: relative; height: 44px; border-left: 1px solid var(--borda); vertical-align: middle; }
+.geral-mz-marcas {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  align-content: center;
+  gap: 4px;
+  max-width: 76px;
+  padding: 0 0 0 var(--e2);
+}
+.geral-mz-marca {
+  flex: none;
+  padding: 0;
+  border: 1.5px solid var(--pt-fio);
+  background-color: var(--pt-fundo);
+  background-image: var(--pt-img, none);
+  cursor: pointer;
+}
+.geral-mz-bloco { width: 14px; height: 14px; border-radius: 3px; }
+.geral-mz-fita { width: 20px; height: 8px; border-radius: var(--r-pill); }
+.geral-mz-marca.geral-s-atrasado { border-left-width: 4px; }
+.geral-mz-marca.geral-s-sem-ciente { border-style: dashed; }
+.geral-mz-marca.geral-s-atrasado.geral-s-sem-ciente { border-left-style: solid; }
+.geral-mz-marca.geral-mz-carona { border-style: dashed; border-color: var(--texto-3); }
+.geral-mz-marca:hover { box-shadow: 0 0 0 2px color-mix(in srgb, var(--pt-fio) 30%, transparent); }
+.geral-mz-mais {
+  flex: none;
+  height: 14px;
+  padding: 0 2px;
+  border: 0;
+  background: none;
+  color: var(--texto-2);
+  font: inherit;
+  font-size: var(--t-12);
+  font-weight: 600;
+  line-height: 14px;
+  cursor: pointer;
+}
+.geral-mz-toque { display: none; }
+.geral-mz-total {
+  width: 56px;
+  padding: 0 var(--e3) 0 var(--e2) !important;
+  border-left: 1px solid var(--borda);
+  font-weight: 600 !important;
+  text-align: right !important;
+  color: var(--texto);
+}
+thead .geral-mz-total { font-size: var(--t-12); font-weight: 400 !important; color: var(--texto-3); }
+.geral-mz-grupo th { position: relative; z-index: 1; height: 24px; background: var(--card); }
+.geral-mz-grupo span {
+  position: sticky;
+  left: 0;
+  display: inline-block;
+  padding: 0 var(--e4);
+  font-size: var(--t-12);
+  font-weight: 600;
+  line-height: 24px;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--texto-3);
+  white-space: nowrap;
+}
+.geral-mz .chip { height: 24px; padding: 0 8px 0 4px; }
+.geral-mz .chip .inicial { width: 18px; height: 18px; font-size: var(--t-12); }
+
+/* ==================================================================
+   8. Gráficos da semana
+   ================================================================== */
+/* Tudo em HTML e CSS: o texto fica em pixel real e nada é medido em
+   JavaScript. Sem caixa em volta; eixo e grade em --borda, rótulos em
+   --texto-3, nunca na cor da série; 2 px de vão entre segmentos. */
+.geral-semana { margin-top: 40px; }
+.geral-semana-titulo {
+  margin: 0 0 var(--e4);
+  font-size: var(--t-20);
+  font-weight: 600;
+}
+.geral-graficos {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--e6) 40px;
+}
+@media (min-width: 1024px) {
+  .geral-graficos { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+.geral-g {
+  min-width: 0;
+  margin: 0;
+  padding-top: var(--e4);
+  border-top: 1px solid var(--borda);
+}
+.geral-g-cab { margin-bottom: var(--e4); }
+.geral-g-cab h3 { font-size: var(--t-16); font-weight: 600; }
+.geral-g-cab p { margin-top: 2px; font-size: var(--t-13); color: var(--texto-2); }
+.geral-g-sub {
+  margin: var(--e4) 0 var(--e1);
+  font-size: var(--t-12);
+  font-weight: 600;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--texto-2);
+}
+.geral-g-legenda {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0 var(--e3);
+  margin-top: var(--e2);
+  font-size: var(--t-12);
+  color: var(--texto-2);
+}
+.geral-g-tabela { margin-top: var(--e1); }
+.geral-g-tabela summary {
+  display: inline-flex;
+  align-items: center;
+  min-height: 32px;
+  color: var(--acao);
+  font-size: var(--t-13);
+  font-weight: 600;
+  cursor: pointer;
+  text-decoration: underline;
+  text-decoration-color: color-mix(in srgb, var(--acao) 35%, transparent);
+  text-underline-offset: 3px;
+}
+.geral-g-tabela .geral-lista-rolagem { margin-top: var(--e1); }
+.geral-g-tabela td, .geral-g-tabela thead th:not(:first-child) { text-align: right; }
+
+/* G1: uma coluna por dia. A pilha cresce de baixo para cima: concluído, em
+   andamento, a realizar, ficou aberto, não realizado. */
+.geral-g1-plot { position: relative; padding-left: 28px; }
+.geral-g1-grade { position: absolute; left: 0; right: 0; top: 20px; height: 140px; pointer-events: none; }
+.geral-g1-grade span {
+  position: absolute;
+  left: 0;
+  right: 0;
+  height: 0;
+  border-top: 1px solid var(--borda);
+  font-size: var(--t-12);
+  line-height: 1;
+  color: var(--texto-3);
+  text-indent: 0;
+}
+.geral-g1-grade span { padding-top: 2px; }
+.geral-g1-max { top: 0; }
+.geral-g1-meio { top: 50%; }
+.geral-g1-base { top: 100%; border-top-color: var(--borda-forte) !important; color: transparent !important; }
+.geral-g1-cols {
+  position: relative;
+  display: grid;
+  grid-template-columns: repeat(var(--dias), minmax(0, 1fr));
+  gap: var(--e2);
+}
+.geral-g1-col {
+  display: grid;
+  grid-template-rows: 20px 140px 30px;
+  justify-items: start;
+  min-width: 0;
+  padding: 0 var(--e1);
+  border: 0;
+  border-radius: 4px;
+  background: none;
+  color: var(--texto);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.geral-g1-col:hover { background: color-mix(in srgb, var(--fundo-2) 60%, transparent); }
+.geral-g1-total { font-size: var(--t-13); font-weight: 600; line-height: 18px; }
+.geral-g1-zero .geral-g1-total { color: var(--texto-3); }
+.geral-g1-area { display: flex; align-items: flex-end; width: 100%; height: 140px; }
+.geral-g1-pilha {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  width: 100%;
+  max-width: 40px;
+  border-radius: 4px 4px 0 0;
+  overflow: hidden;
+}
+.geral-g1-pilha i {
+  min-height: 4px;
+  border: 1.5px solid var(--pt-fio);
+  background-color: var(--pt-fundo);
+  background-image: var(--pt-img, none);
+}
+.geral-g1-pilha i.geral-p-aberto { border-left-width: 4px; }
+.geral-g1-zero .geral-g1-pilha { background: var(--borda-forte); border-radius: 0; }
+.geral-g1-rot {
+  position: relative;
+  padding-top: 4px;
+  font-size: var(--t-12);
+  line-height: 16px;
+  color: var(--texto-3);
+  white-space: nowrap;
+}
+.geral-g1-hoje .geral-g1-rot { color: var(--texto); font-weight: 700; }
+.geral-g1-hoje .geral-g1-rot::after {
+  content: "";
+  position: absolute;
+  left: 0;
+  top: 22px;
+  width: 6px;
+  height: 6px;
+  border-radius: var(--r-pill);
+  background: var(--acao);
+}
+
+/* G2: uma linha de 32 px por pessoa, escala única, e o risco da jornada. */
+.geral-g2-linha {
+  display: grid;
+  grid-template-columns: 24px 120px minmax(0, 1fr) 76px;
+  align-items: center;
+  column-gap: var(--e2);
+  width: 100%;
+  min-height: 32px;
+  padding: 0 var(--e1);
+  border: 0;
+  border-radius: 4px;
+  background: none;
+  color: var(--texto);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.geral-g2-linha:hover { background: color-mix(in srgb, var(--fundo-2) 60%, transparent); }
+.geral-g2-linha[aria-pressed="true"] { background: var(--oliva-suave); }
+.geral-g2-nome { font-size: var(--t-13); font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.geral-g2-trilho { position: relative; height: 20px; border-left: 1px solid var(--borda-forte); }
+.geral-g2-barra {
+  position: absolute;
+  left: 0;
+  top: 4px;
+  display: flex;
+  gap: 2px;
+  height: 12px;
+  min-width: 4px;
+  border-radius: 0 4px 4px 0;
+  overflow: hidden;
+}
+.geral-g2-barra i {
+  min-width: 3px;
+  border: 1.5px solid var(--pt-fio);
+  background-color: var(--pt-fundo);
+}
+.geral-g2-jornada {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 2px;
+  margin-left: -1px;
+  background: var(--borda-forte);
+}
+.geral-g2-jornada-leg { position: static; display: inline-block; width: 2px; height: 14px; margin: 0 4px 0 9px; }
+.geral-g2-valor { display: flex; align-items: baseline; justify-content: flex-end; gap: 6px; white-space: nowrap; }
+.geral-g2-valor b { font-size: var(--t-13); font-weight: 600; }
+.geral-g2-valor small { display: none; font-size: var(--t-12); color: var(--texto-3); }
+@media (min-width: 1440px) {
+  .geral-g2-linha { grid-template-columns: 24px 120px minmax(0, 1fr) 136px; }
+  .geral-g2-valor small { display: inline; }
+}
+
+/* G4: a tabela da frota. Escala de uma matiz só, e o número sempre escrito.
+   A célula de 70% de --acao reprova com qualquer texto, por isso a escala
+   pula de 50% direto para o cheio. */
+.geral-g4-tabela { width: 100%; border-collapse: separate; border-spacing: 2px; table-layout: fixed; font-size: var(--t-13); }
+.geral-g4-tabela th { padding: 0 var(--e1); font-size: var(--t-12); font-weight: 400; color: var(--texto-3); text-align: left; white-space: nowrap; }
+.geral-g4-tabela thead th { height: 24px; text-align: center; }
+.geral-g4-tabela thead th:first-child, .geral-g4-tabela tbody th { width: 96px; padding-left: 0; }
+.geral-g4-tabela th.geral-g4-hoje { color: var(--texto); font-weight: 700; }
+.geral-g4-tabela th.geral-g4-total, .geral-g4-tabela td.geral-g4-total { width: 48px; text-align: right; }
+.geral-g4-tabela td.geral-g4-total { padding-right: var(--e1); font-weight: 600; }
+.geral-g4-tabela .chip { height: 24px; padding: 0 8px 0 4px; }
+.geral-g4-tabela .chip .inicial { width: 18px; height: 18px; font-size: var(--t-12); }
+.geral-g4-cel { padding: 0; }
+.geral-g4-cel button {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  height: 40px;
+  padding: 0;
+  border: 1px solid var(--borda);
+  border-radius: 4px;
+  background: var(--card);
+  color: var(--texto);
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+}
+.geral-g4-cel button:hover { border-color: var(--borda-forte); }
+/* Os três degraus claros misturam --set-pai, o verde-oliva mais vivo da
+   paleta, e não --acao: o oliva da marca tem pouca saturação e, diluído no
+   branco, a escala saía cinza. O degrau cheio continua --acao. Texto sobre o
+   degrau de 58%: 6,5:1 no claro e 5,0:1 no escuro. */
+.geral-g4-n1 { background: color-mix(in srgb, var(--set-pai) 18%, var(--card)) !important; }
+.geral-g4-n2 { background: color-mix(in srgb, var(--set-pai) 36%, var(--card)) !important; }
+.geral-g4-n3 { background: color-mix(in srgb, var(--set-pai) 58%, var(--card)) !important; }
+.geral-g4-n4 { background: var(--acao) !important; color: var(--acao-texto) !important; border-color: var(--acao) !important; }
+.geral-g4-fora {
+  background-image: repeating-linear-gradient(135deg, var(--hachura) 0 6px, transparent 6px 12px) !important;
+  font-size: var(--t-12) !important;
+  font-weight: 400 !important;
+  color: var(--texto-2) !important;
+}
+.geral-g4-ponto { width: 4px; height: 4px; border-radius: var(--r-pill); background: var(--texto-3); }
+.geral-g4-carona {
+  position: absolute;
+  top: 4px;
+  right: 4px;
+  width: 8px;
+  height: 8px;
+  border: 1.5px dashed currentColor;
+  border-radius: var(--r-pill);
+}
+.geral-g4-carona-leg { position: static; display: inline-block; color: var(--texto-2); }
+.geral-g4-amostra { display: inline-block; width: 20px; height: 12px; border: 1px solid var(--borda); border-radius: 3px; }
+
+/* G5: uma linha de 28 px por motivo, do maior para o menor. */
+.geral-g5-linha {
+  display: grid;
+  grid-template-columns: 216px minmax(0, 1fr) 28px;
+  align-items: center;
+  column-gap: var(--e2);
+  min-height: 28px;
+  border-radius: 4px;
+  font-size: var(--t-13);
+}
+.geral-g5-rot { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.geral-g5-trilho { height: 12px; border-left: 1px solid var(--borda-forte); }
+.geral-g5-trilho i {
+  display: block;
+  height: 12px;
+  min-width: 6px;
+  border: 1.5px solid var(--pt-fio);
+  border-radius: 0 4px 4px 0;
+  background-color: var(--pt-fundo);
+  background-image: var(--pt-img, none);
+}
+.geral-g5-n { font-weight: 600; text-align: right; }
+.geral-g5-recentes .geral-pend-item:first-child { border-top: 0; }
+.geral-g5-recentes .geral-pend-item small { max-width: 100%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+/* ==================================================================
+   9. Dica
+   ================================================================== */
+.geral-dica {
+  position: fixed;
+  z-index: 60;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  width: max-content;
+  max-width: 280px;
+  padding: var(--e2) var(--e3);
+  border-radius: var(--r-s);
+  background: var(--toast-fundo);
+  color: var(--toast-texto);
+  box-shadow: var(--sombra-2);
+  font-size: var(--t-12);
+  line-height: 1.4;
+  pointer-events: none;
+}
+.geral-dica[hidden] { display: none; }
+.geral-dica strong { font-size: var(--t-13); font-weight: 600; }
+.geral-dica-linha { opacity: 0.86; }
+.geral-dica-equipe { display: flex; flex-direction: column; gap: 1px; margin-top: 4px; padding-top: 4px; border-top: 1px solid color-mix(in srgb, var(--toast-texto) 22%, transparent); }
+.geral-dica-equipe li { display: flex; align-items: center; gap: 6px; }
+.geral-dica-falta { color: var(--toast-acao); }
+
+/* ==================================================================
+   10. Celular
+   ================================================================== */
+@media (max-width: 1023px) {
+  .geral-seg { height: 44px; }
+  .geral-nav-data .btn-icone { width: 44px; height: 44px; }
+  .geral-data-rotulo { height: 44px; }
+}
+@media (max-width: 719px) {
+  .geral { --geral-col: 104px; --geral-raia: 44px; padding-top: 0; }
+  /* Uma linha só, com rolagem horizontal própria; as setas saem e entra o
+     quinto botão, "Outro dia". */
+  .geral > .geral-controles {
+    margin: 0 calc(-1 * var(--e4)) var(--e2);
+    padding: var(--e2) var(--e4);
+    overflow-x: auto;
+    scrollbar-width: none;
+  }
+  .geral > .geral-controles::-webkit-scrollbar { display: none; }
+  .geral-outro-dia { display: inline-flex !important; }
+  .geral-nav-data { display: none; }
+
+  .geral-numeros {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    padding-bottom: 0;
+    border-top: 1px solid var(--borda);
+  }
+  .geral-numero {
+    height: auto;
+    min-height: 96px;
+    padding: var(--e3);
+    border-bottom: 1px solid var(--borda);
+  }
+  .geral-numero:first-child { padding-left: var(--e3); }
+  .geral-numero:nth-child(odd) { border-left: 0; padding-left: 0; }
+  .geral-numero-valor { height: 40px; font-size: 40px; }
+  .geral-numero-apoio { height: auto; min-height: 24px; line-height: 18px; flex-wrap: wrap; row-gap: 2px; }
+  .geral-numero-texto { white-space: normal; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; }
+  .geral-numero[aria-pressed="true"]::after { left: var(--e3); right: var(--e3); bottom: -1px; }
+  .geral-numero:nth-child(odd)[aria-pressed="true"]::after { left: 0; }
+
+  /* Linha do tempo no celular: 56 px por hora, largura fixa, rolagem
+     horizontal só dela, coluna de nomes de 104 px colada à esquerda e raia
+     de 44 px (a área de toque), com 32 px de bloco visível. */
+  .geral-tl-cab { flex-wrap: wrap; row-gap: 0; padding: var(--e2) var(--e3) var(--e3); }
+  .geral-tl-titulo { flex: 1 1 60%; min-height: 36px; align-items: center; flex-wrap: wrap; column-gap: var(--e2); row-gap: 0; }
+  .geral-tl-lista { flex: none; min-height: 44px; }
+  .geral-seg-eixo { order: 3; flex: 1 1 100%; height: 44px; }
+  .geral-seg-eixo > button { flex: 1; font-size: var(--t-14); }
+  .geral-legenda {
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    scrollbar-width: none;
+    padding: 0 var(--e3) var(--e1);
+  }
+  .geral-legenda::-webkit-scrollbar { display: none; }
+  .geral-tl-grade { width: calc(var(--geral-col) + var(--horas) * 56px + 4px); min-width: 0; }
+  .geral-tl-nome { padding: 0 6px 0 var(--e3); gap: 6px; }
+  .geral-tl-grupo span { padding: 0 var(--e3); }
+  .geral-tl-trilho { margin: 2px 4px 1px 0; }
+  .geral-tl-fora { top: -2px; bottom: -2px; }
+  .geral-barra { min-width: 44px; padding: 6px 0; }
+  .geral-b-txt { font-size: var(--t-13); line-height: 18px; }
+  /* O rótulo colado não passa da largura do trilho que aparece na tela, para caber inteiro enquanto a fita rola. */
+  .geral-b-rotulo { left: calc(var(--geral-col) + 4px); max-width: min(calc(100% - 6px), calc(100vw - var(--geral-col) - 56px)); height: 18px; }
+  .geral-b-faixa { height: 8px; }
+  .geral-tl-nome-carro .chip { max-width: 100%; }
+  .geral-tl-rodape { padding: var(--e2) var(--e3); }
+  .geral-pessoa { height: 44px; }
+  .geral-lista td { height: 44px; }
+
+  /* O primeiro bloco vem logo depois da faixa de números, que já fecha com um
+     fio: o fio do título dele sai, para não ficarem dois fios paralelos. */
+  .geral-palco > section:first-child > .geral-bloco-titulo:first-child { padding-top: 0; border-top: 0; }
+
+  /* Blocos e matriz no celular. */
+  .geral-item { min-height: 64px; }
+  .geral-linha { min-height: 44px; }
+  .geral-pend-linha { min-height: 44px; }
+  .geral-pend-grupo .geral-pend-item { min-height: 44px; }
+  .geral-mais, .geral-bloco-rodape .geral-link, .geral-marcado .geral-link, .geral-pend-rodape .geral-link { min-height: 44px; }
+  .geral-mz { width: calc(var(--geral-col) + var(--dias) * 72px + 48px); }
+  .geral-mz-nome { padding: 0 6px 0 var(--e3) !important; }
+  .geral-mz-pessoa { width: calc(100% + 6px + var(--e3)); margin: 0 -6px 0 calc(-1 * var(--e3)); padding: 0 6px 0 var(--e3); gap: 6px; }
+  .geral-mz-dia button { height: 44px; }
+  .geral-mz-total { width: 48px; }
+  .geral-mz-grupo span { padding: 0 var(--e3); }
+  /* As marcas têm 14 px: no celular quem recebe o toque é a célula inteira. */
+  .geral-mz-marcas { pointer-events: none; }
+  .geral-mz-toque {
+    display: block;
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    padding: 0;
+    border: 0;
+    border-radius: 0;
+    background: none;
+    cursor: pointer;
+  }
+
+  /* Gráficos no celular: um por linha, alvos de 44 px. */
+  .geral-semana { margin-top: var(--e6); }
+  .geral-g1-cols { gap: 2px; }
+  .geral-g1-col { padding: 0 2px; grid-template-rows: 20px 140px 34px; }
+  .geral-g2-linha { grid-template-columns: 24px 84px minmax(0, 1fr) 56px; min-height: 44px; }
+  /* Célula de 44 por 44: com seis dias a tabela passa um pouco da tela e rola dentro dela mesma. */
+  .geral-g4-tabela { min-width: calc(84px + 36px + var(--dias, 6) * 46px + 4px); }
+  .geral-g4-cel button { height: 44px; }
+  .geral-g4-tabela thead th:first-child, .geral-g4-tabela tbody th { width: 84px; }
+  .geral-g4-tabela th.geral-g4-total, .geral-g4-tabela td.geral-g4-total { width: 36px; }
+  .geral-g5-linha { grid-template-columns: 132px minmax(0, 1fr) 28px; min-height: 44px; }
+  .geral-g5-rot { white-space: normal; line-height: 1.25; }
+  .geral-g-tabela summary { min-height: 44px; }
+}

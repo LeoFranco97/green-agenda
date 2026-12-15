@@ -13,8 +13,10 @@
    Nunca devolve index.html para requisição que não seja de navegação.
    VERSAO é escrita à mão a cada deploy. */
 
-const VERSAO = 'green-agenda-v11';
-/* -v11 desde 15/12/2026: ajustes do teste com as mensagens reais do grupo
+const VERSAO = 'green-agenda-v12';
+/* -v12 desde 15/12/2026: a aba Visão geral (docs/redesign/VISAO-GERAL.md).
+   css/visao.css e src/visao.js entraram no pré-cache.
+   -v11 desde 15/12/2026: ajustes do teste com as mensagens reais do grupo
    (GRUPO-DEZ-2026.md, seção 6): autoria e equipe ao colar, opção de gravar os
    dias passados como concluídos, faixa "Sem hora marcada" no Calendário e
    cartão sem equipe. Nenhum arquivo novo no pré-cache.
@@ -62,6 +64,7 @@ const PRE_CACHE = [
   './css/registrar.css',
   './css/hoje.css',
   './css/quadro.css',
+  './css/visao.css',
   './vendor/fontes/inter-latin-wght-normal.woff2',
   './vendor/fontes/inter-latin-ext-wght-normal.woff2',
   './src/app.js',
@@ -77,6 +80,7 @@ const PRE_CACHE = [
   './src/agenda.js',
   './src/agendamento.js',
   './src/recursos.js',
+  './src/visao.js',
   /* Nuvem: o módulo e a configuração são leves; o SDK (cerca de 1 MB) só é
      importado com a nuvem ligada, mas fica guardado para a primeira ativação
      e o app nativo funcionarem sem rede. */

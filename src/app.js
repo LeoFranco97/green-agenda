@@ -23,6 +23,7 @@ import { logoMarca } from './logo.js';
 import * as agenda from './agenda.js';
 import * as agendamento from './agendamento.js';
 import * as recursos from './recursos.js';
+import * as visao from './visao.js';
 import { atualizarLinhaAgora } from './grade.js';
 
 const { esc } = util;
@@ -69,6 +70,7 @@ export async function iniciar() {
   await dados.repo.iniciar();
 
   agenda.registrarTelasAgenda();
+  visao.registrarTelasVisao();
   agendamento.registrarTelasServico();
   recursos.registrarTelasRecursos();
   registrarTelasApp();
@@ -177,6 +179,8 @@ function destinoValido(rota) {
  * @param {object} usuario @param {number} [largura] sem uso, mantido pela assinatura @returns {string} rota
  */
 export function telaInicialPara(usuario, largura) {
+  /* Quem dirige cai na Visão geral, em qualquer largura (docs/redesign/VISAO-GERAL.md, seção 2). */
+  if (dados.pode('visaoGeral', usuario) && ui.rotaRegistrada('#/visao')) return '#/visao';
   if (ui.rotaRegistrada('#/hoje')) return '#/hoje';
   return ui.rotaRegistrada('#/meu-dia') ? '#/meu-dia' : '#/servicos/proximos';
 }
