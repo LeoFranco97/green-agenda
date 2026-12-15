@@ -50,6 +50,24 @@
    - o quadro conta PESSOAS e o feed conta REGISTROS, e a unidade está escrita
      na tela, porque são duas leituras do mesmo dia (2.2).
 
+   Rodada de 15/12/2026 (docs/redesign/GRUPO-DEZ-2026.md, seção 5). O que mudou:
+   - o cartão de serviço, o mesmo nas três vistas de Hoje e no Quadro, mostra
+     o quando por extenso, o local com "+1 local", o carro com a posição na
+     rota ou a carona, e a equipe com o sinal de quem já deu ciente; quem foi
+     marcado tem o botão "Ciente" no próprio cartão;
+   - duas faixas no topo de Hoje: "Você foi marcado em N serviços" e, a partir
+     das 17h ou com serviço aberto de outro dia, "Fechar o dia", com Concluído,
+     Não realizado e Passar para amanhã de um toque;
+   - "Onde estou" saiu do topo e virou uma linha no fim do bloco de resumo; o
+     Quadro passou a abrir pelos serviços em andamento, os lugares foram para a
+     coluna do lado e quem está sem serviço e sem lugar fica num bloco final
+     simples; a faixa de ausências saiu do feed;
+   - nasceu a tela Carros (#/carros e #/carros/:data): o dia de cada carro, com
+     a rota em ordem, as caronas, quando o carro está livre e "Agendar neste
+     carro";
+   - o botão de criar passou a se chamar "Agendar" e mora na barra inferior e
+     na lateral (src/ui.js); o botão flutuante saiu.
+
    Convenções internas:
    - A tela Calendário monta o cabeçalho com montarCabecalho e escreve no alvo
      um envoltório [data-visao] onde a visão do modo é renderizada por
@@ -78,7 +96,6 @@ const DECISAO_RESUMIDA = 3;
 const MINUTOS_ANTES_AGORA = 45;
 /* Feed de Hoje (DIRECAO-2, seção 4). */
 const MS_DESFAZER = 5000;
-const MAX_NOMES_AUSENTES = 6;
 
 /* As quatro visões do Calendário (3.3). A Lista saiu daqui e virou a tela
    Serviços agendados; MODO_LISTA só sobrevive como rota antiga que redireciona. */
@@ -145,7 +162,11 @@ const ACOES_LINHA = {
 const BOM_EXCEL = String.fromCharCode(0xfeff);
 
 /** Estado de interface que sobrevive ao rerender disparado por dados:alterado. */
-const estadoTela = { busca: '', paginas: 1, abaServicos: null, expandidos: [], decisaoAberta: false, reordenar: false, ordemTemp: [], atalhosLigados: false, ondeTrocar: false };
+const estadoTela = {
+  busca: '', paginas: 1, abaServicos: null, expandidos: [], decisaoAberta: false, reordenar: false, ordemTemp: [], atalhosLigados: false, ondeTrocar: false,
+  /* Rodada de dezembro: as duas faixas de Hoje abertas por inteiro, e os carros com a rota aberta no celular. */
+  cienteAberto: false, fecharAberto: false, carrosAbertos: []
+};
 
 /* ================================================================== */
 /* Apoio                                                               */
@@ -553,8 +574,9 @@ export function navDatas(estado) {
 
 /**
  * Registra as rotas #/hoje, #/meu-dia (redirecionamento), #/servicos,
- * #/servicos/:aba, #/agenda, #/agenda/:modo/:data e
- * #/agenda/recursos/:data/:eixo (3.1 e 3.2, mais DIRECAO-2 4.1 e 4.6), com
+ * #/servicos/:aba, #/agenda, #/agenda/:modo/:data,
+ * #/agenda/recursos/:data/:eixo, #/carros e #/carros/:data (3.1 e 3.2,
+ * DIRECAO-2 4.1 e 4.6, e GRUPO-DEZ-2026 seção 5), com
  * relogio: true onde o tempo muda o que a tela mostra. Quem chama: app.iniciar.
  */
 export function registrarTelasAgenda() {
@@ -565,6 +587,9 @@ export function registrarTelasAgenda() {
   ui.registrarRota('#/agenda', { render: telaAgendaRedirecionar, titulo: 'Calendário' });
   ui.registrarRota('#/agenda/:modo/:data', { render: telaAgenda, titulo: 'Calendário', relogio: true });
   ui.registrarRota('#/agenda/recursos/:data/:eixo', { render: telaAgenda, titulo: 'Calendário', relogio: true, requer: ['verRecursos'] });
+  /* Carros (GRUPO-DEZ-2026, seção 5, item 3): hoje no endereço curto, os outros dias com a data. Todo perfil vê. */
+  ui.registrarRota('#/carros', { render: telaCarros, titulo: 'Carros', relogio: true });
+  ui.registrarRota('#/carros/:data', { render: telaCarros, titulo: 'Carros', relogio: true });
   if (!registrarTelasAgenda.ligado) {
     registrarTelasAgenda.ligado = true;
     document.addEventListener('rota:alterada', (ev) => {
@@ -573,7 +598,8 @@ export function registrarTelasAgenda() {
       if (!rota.startsWith('#/servicos')) { estadoTela.busca = ''; estadoTela.paginas = 1; estadoTela.abaServicos = null; estadoTela.expandidos = []; }
       if (rota !== '#/hoje' && rota !== '#/meu-dia') { estadoTela.reordenar = false; estadoTela.ordemTemp = []; }
       /* A faixa "Onde estou" volta ao estado de leitura ao sair da tela: "Trocar" é um gesto do momento, não preferência. */
-      if (rota !== '#/hoje' && rota !== '#/meu-dia') estadoTela.ondeTrocar = false;
+      if (rota !== '#/hoje' && rota !== '#/meu-dia') { estadoTela.ondeTrocar = false; estadoTela.cienteAberto = false; estadoTela.fecharAberto = false; }
+      if (!rota.startsWith('#/carros')) estadoTela.carrosAbertos = [];
     });
   }
 }
@@ -672,13 +698,11 @@ function desligarAtalhos() {
 }
 
 function montarFabNovo(u, data) {
-  /* No desktop (3.1) o botão primário fica no topo da barra lateral e o atalho N vale em qualquer tela;
-     o FAB é só de celular e tablet, e o dourado aparece uma vez por tela (11).
-     O rótulo virou "Registrar" (DIRECAO-2 4.7 e 8.2) e o FAB passa a aparecer também para o perfil campo,
-     que agora tem criarServico: 'proprios'. O destino continua em ui.rotaAgendar(): o lote 4 troca o
-     alvo dela para #/registrar, e nada aqui precisa mudar de novo. */
-  if (!dados.pode('criarServico', u) || ehDesktop()) { ui.esconderFab(); return; }
-  ui.montarFab({ rotulo: 'Registrar', aoClicar: () => ui.irPara(ui.rotaAgendar() + ui.montarQuery({ data })) });
+  /* Desde 15/12/2026 (GRUPO-DEZ-2026, seção 5) o botão de criar é o "Agendar" da barra inferior, no celular e no
+     tablet, e o da barra lateral, no desktop, com o atalho N. Ele já leva a data da tela quando a pessoa olha um dia
+     futuro (ui.js, contextoDeAgendar). Dois botões para a mesma coisa na mesma tela seria ruído, então o flutuante
+     saiu; a função fica porque as três telas a chamam e é ela que garante que nenhum botão antigo sobra na camada. */
+  ui.esconderFab();
 }
 
 /** Resolve modo, data e eixo a partir dos parâmetros da rota; devolve a rota de correção quando algo não vale. */
@@ -942,7 +966,8 @@ function painelOcupacaoHTML(data, lista, faixa) {
     const itens = ativos.filter(usa).map((a) => trecho(a, 'servico'));
     html += linhaOcupacaoHTML('<span class="truncar">' + esc(e.apelido || e.nome) + '</span>', estadoDoDia(itens, () => regras.estadoEquipe(e.id)), itens, faixa, '');
   }
-  const semCarro = ativos.filter((a) => !a.veiculoId && (dados.tipoPorId(a.tipoId) || {}).precisaVeiculo === 'sim').length;
+  /* Quem vai de carona não reserva carro, mas também não está sem carro (GRUPO-DEZ-2026 1.5). */
+  const semCarro = ativos.filter((a) => !a.veiculoId && !a.carona && (dados.tipoPorId(a.tipoId) || {}).precisaVeiculo === 'sim').length;
   if (semCarro) html += '<div class="sem-carro">' + icone('alerta', 16) + ' Sem carro: ' + semCarro + '</div>';
   return html + '</aside>';
 }
@@ -1287,6 +1312,7 @@ export function linhaServicoHTML(a, opcoes = {}) {
     recursoPartes.push('<span class="inicial ' + esc(classeCarro(veiculo)) + '" aria-hidden="true">' + esc(inicialCarro(veiculo)) + '</span>' +
       '<span class="visualmente-oculto">' + esc(veiculo.apelido || veiculo.nome) + '</span>');
   }
+  else if (a.carona && a.carona.veiculoId) recursoPartes.push('<span class="linha-servico-quem">' + esc('de ' + (dados.textoDaCarona(a) || 'carona')) + '</span>');
   const quem = equipe ? (equipe.apelido || equipe.nome) : dados.nomeDosResponsaveis(a);
   if (quem) recursoPartes.push('<span class="linha-servico-quem">' + esc(quem) + '</span>');
 
@@ -1478,7 +1504,7 @@ function vazioDaAba(aba, termo, u) {
     icone: aba === 'pendentes' ? 'check' : 'calendario',
     titulo: aba === 'pendentes' ? 'Nada pendente' : 'Sem serviços aqui',
     texto: textos[aba] || textos.proximos,
-    acao: dados.pode('criarServico', u) ? { rotulo: 'Registrar', acao: 'agendar' } : null
+    acao: dados.pode('criarServico', u) ? { rotulo: 'Agendar', acao: 'agendar' } : null
   });
 }
 
@@ -1948,7 +1974,7 @@ const GRUPOS_HORA = [
 ];
 
 const MENSAGEM_SIMPLES = {
-  agendado: 'Voltou para agendado',
+  agendado: 'Voltou para a realizar',
   em_andamento: 'Serviço iniciado',
   concluido: 'Serviço concluído',
   nao_realizado: 'Marcado como não realizado'
@@ -1957,7 +1983,8 @@ const MENSAGEM_SIMPLES = {
 /**
  * Preferência da tela Hoje por usuário, na seção `hoje` das prefs (regra 7 da seção 0 das duas direções: cada lote
  * escreve só na seção dele, e `dados.salvarPrefs` mescla por seção). O lote 3 grava `agrupamento` e `quadroFoco`.
- * Sem preferência gravada, o padrão é por perfil (DIRECAO-3 3.1).
+ * Sem preferência gravada, o padrão é por perfil (DIRECAO-3 3.1). `quadroFoco` é um dos números do quadro
+ * (FOCOS_QUADRO); foco gravado antes de 15/12/2026, quando os números contavam pessoas por lugar, volta para vazio.
  * @param {object} [usuario] @returns {{agrupamento:'quadro'|'hora'|'pessoa', quadroFoco:string}}
  */
 export function estadoHoje(usuario) {
@@ -1966,7 +1993,7 @@ export function estadoHoje(usuario) {
   const foco = String(base.quadroFoco || '');
   return {
     agrupamento: AGRUPAMENTOS_HOJE.some((x) => x.id === base.agrupamento) ? base.agrupamento : agrupamentoPadrao(u),
-    quadroFoco: NUMEROS_QUADRO.some((n) => n.id === foco) || foco === 'atrasados' ? foco : ''
+    quadroFoco: FOCOS_QUADRO.includes(foco) ? foco : ''
   };
 }
 
@@ -2117,14 +2144,101 @@ function abrirStatusSimples(id, u, ancora) {
 
 /* ---- O cartão do registro (4.3) ---- */
 
-function carroDoCartaoHTML(a) {
-  const veiculo = a.veiculoId ? dados.veiculoPorId(a.veiculoId) : null;
-  if (veiculo) {
-    return '<span class="feed-item-carro"><span class="inicial ' + esc(classeCarro(veiculo)) + '" aria-hidden="true">' +
-      esc(inicialCarro(veiculo)) + '</span>' + esc(veiculo.apelido || veiculo.nome) + '</span>';
+const minusculaInicial = (texto) => { const t = String(texto || ''); return t ? t[0].toLowerCase() + t.slice(1) : t; };
+
+/** O quando por extenso, como o grupo escreve: "08:30", "Primeiro horário", "Manhã", "Depois das 17:30" (GRUPO-DEZ-2026, seção 3). */
+const quandoDoCartao = (a) => dados.rotuloQuando(a) || 'Sem hora';
+
+/** O quando com o dia junto, para as listas que misturam dias: "Amanhã, 08:30", "Hoje, primeiro horário", "qua, 17 de dez, manhã". */
+function quandoComDia(a) {
+  const q = dados.rotuloQuando(a);
+  const dia = util.rotuloDia(a.data);
+  if (!q) return dia;
+  return dia + ', ' + (/^\d/.test(q) ? q : minusculaInicial(q));
+}
+
+/** O local do cartão: o primeiro endereço e "+1 local" quando o serviço tem mais paradas (dados.paradasDe). */
+function localDoCartao(a) {
+  const locais = dados.paradasDe(a).map((p) => p.localTexto).filter(Boolean);
+  if (!locais.length) return '';
+  const extras = locais.length - 1;
+  return locais[0] + (extras > 0 ? ' +' + plural(extras, 'local', 'locais') : '');
+}
+
+/**
+ * O carro do cartão, com a posição na rota do dia: "Bongô, 2º do dia"; sozinho na rota, só "Bongô"; de carona,
+ * "de carona na 02" (a carona usa o carro sem reservar, GRUPO-DEZ-2026 1.5); carro escrito à mão, o texto.
+ * O carro corre como texto, não como caixa: é o que o deixa entrar na reticência da linha.
+ * @param {object} a @returns {{texto:string, html:string}}
+ */
+function carroDoCartao(a) {
+  const marca = (v) => (v ? '<span class="inicial ' + esc(classeCarro(v)) + '" aria-hidden="true">' + esc(inicialCarro(v)) + '</span>' : '');
+  if (a.carona && a.carona.veiculoId) {
+    const texto = 'de ' + (dados.textoDaCarona(a) || 'carona');
+    return { texto, html: '<span class="feed-item-carro feed-item-carona">' + marca(dados.carroDaCarona(a)) + esc(texto) + '</span>' };
   }
-  const texto = String(a.veiculoTexto || '').trim();
-  return texto ? '<span class="feed-item-carro">' + esc(texto) + '</span>' : '';
+  const id = dados.veiculoReservado(a);
+  const veiculo = id ? dados.veiculoPorId(id) : null;
+  if (veiculo) {
+    const pos = regras.posicaoNaRota(a);
+    const texto = (veiculo.apelido || veiculo.nome) + (pos && pos.total > 1 ? ', ' + pos.posicao + 'º do dia' : '');
+    return { texto, html: '<span class="feed-item-carro">' + marca(veiculo) + esc(texto) + '</span>' };
+  }
+  const solto = String(a.veiculoTexto || '').trim();
+  return { texto: solto, html: solto ? '<span class="feed-item-carro">' + esc(solto) + '</span>' : '' };
+}
+
+/**
+ * A equipe do cartão, com o sinal em quem já deu ciente (GRUPO-DEZ-2026 4.4): o visto na frente do nome é o que o
+ * joinha do grupo nunca registrou. Quem agendou e também vai conta como ciente; quando a equipe é só essa pessoa não
+ * há a quem avisar, e o sinal não aparece. O nome de quem não é do cadastro entra no fim, sem sinal.
+ * @param {object} a @returns {{texto:string, html:string, pessoas:object[]}} `pessoas` é dados.cientesDe(a)
+ */
+function equipeDoCartao(a) {
+  const pessoas = dados.cientesDe(a);
+  const solto = String(a.responsavelTexto || '').trim();
+  const sozinho = pessoas.length === 1 && pessoas[0].dispensa && !solto;
+  const itens = pessoas.map((p) => ({
+    nome: p.nome,
+    sinal: p.ciente && !sozinho,
+    fala: p.nome + (sozinho ? '' : (p.ciente ? ', ciente' : ', ainda sem ciente'))
+  }));
+  if (solto) itens.push({ nome: solto, sinal: false, fala: solto });
+  if (!itens.length) return { texto: '', html: '', pessoas };
+  const html = '<span class="feed-item-equipe">' + icone('usuarios', 14) + itens.map((x) =>
+    '<span class="feed-pessoa"' + (x.sinal ? ' data-ciente' : '') + '>' + (x.sinal ? icone('check', 12) : '') + esc(x.nome) + '</span>').join('') + '</span>';
+  return { texto: 'Equipe: ' + itens.map((x) => x.fala).join('; '), html, pessoas };
+}
+
+/**
+ * A pessoa está na equipe, o serviço ainda está a realizar e ela não deu ciente: é quando o cartão mostra o botão.
+ * Serviço já em andamento não pede ciente no cartão: quem está executando precisa é do "Terminei", e trocar esse
+ * botão por um aviso atrasado seria tirar a ação que importa.
+ */
+function devoCiente(a, u, pessoas) {
+  if (!u || dados.statusSimples(a.status) !== 'agendado') return false;
+  return (pessoas || dados.cientesDe(a)).some((p) => p.usuarioId === u.id && !p.ciente);
+}
+
+/** O botão "Ciente", que ocupa o lugar do botão de próximo passo enquanto a pessoa não confirmou que viu. */
+function botaoCienteHTML(a) {
+  return '<button type="button" class="btn btn-primario feed-item-passo feed-item-ciente" data-acao="ciente" data-id="' + esc(a.id) +
+    '" aria-label="' + esc('Ciente de ' + dados.nomeDoServico(a)) + '">' + icone('check', 16) + '<span>Ciente</span></button>';
+}
+
+/** Um toque, com desfazer por 5 segundos (regras.marcarCiente audita e tira o aviso do sino). */
+function darCiente(id, u) {
+  const r = regras.marcarCiente(id, u.id);
+  if (!r.ok) { ui.toast(r.erro || 'Não foi possível registrar o ciente', 'erro'); return; }
+  if (r.jaEstava) return;
+  ui.toastDesfazer('Ciente registrado', { ms: MS_DESFAZER, aoDesfazer: () => { regras.desfazerCiente(id, u.id); } });
+}
+
+/** "agendado por Herti": só quando quem agendou não está na equipe, que é o despacho do grupo (GRUPO-DEZ-2026 1.3). */
+function textoDeQuemAgendou(a, pessoas) {
+  const criador = a.criadoPor ? dados.usuarioPorId(a.criadoPor) : null;
+  if (!criador || (pessoas || []).some((p) => p.usuarioId === criador.id)) return '';
+  return 'agendado por ' + nomeCurto(criador.nome);
 }
 
 function chipStatusFeedHTML(a, u) {
@@ -2153,33 +2267,42 @@ function botaoPassoFeedHTML(a, u) {
 }
 
 /**
- * O cartão do feed: avatar, hora ou período com quem faz, o que faz, e cliente, local e carro embaixo.
+ * O cartão do serviço, o mesmo nas três vistas de Hoje e no Quadro (GRUPO-DEZ-2026, seção 5, item 2): o quando por
+ * extenso, o tipo, o cliente e o local (com "+1 local" quando há paradas), o carro com a posição na rota ou a carona, e
+ * a equipe com o sinal de quem já deu ciente. Para quem está na equipe e ainda não confirmou, o botão é "Ciente".
  * @param {object} a @param {object} u @param {{porPessoa?:boolean}} [opcoes] @returns {string}
  */
 function cartaoFeedHTML(a, u, opcoes = {}) {
   const op = Object.assign({ porPessoa: false }, opcoes || {});
   const pessoa = dados.usuarioPorId(donoDoRegistro(a));
   const quem = nomeDoAutor(a);
-  const quando = dados.rotuloPeriodo(a) || 'Sem hora';
+  const quando = quandoDoCartao(a);
   const titulo = dados.nomeDoServico(a);
   const cliente = dados.nomeDoCliente(a);
-  const local = dados.localDe(a);
+  const local = localDoCartao(a);
+  const carro = carroDoCartao(a);
+  const equipe = equipeDoCartao(a);
+  const agendou = textoDeQuemAgendou(a, equipe.pessoas);
   const info = dados.STATUS_SIMPLES[dados.statusSimples(a.status)];
-  const sub = [cliente ? esc(cliente) : '', local ? esc(local) : '', carroDoCartaoHTML(a)].filter(Boolean);
-  const aria = ['Abrir', titulo, quem, quando, cliente, info.rotulo].filter(Boolean).join(', ');
+  const sub = [cliente, local].filter(Boolean).map((t) => esc(t));
+  const rota = [carro.html, equipe.html].filter(Boolean);
+  const aria = ['Abrir', titulo, quando, cliente, local, carro.texto, equipe.texto, agendou, info.rotulo].filter(Boolean).join(', ');
   /* No agrupamento por pessoa o avatar sai (o nome já é o cabeçalho do grupo) e entra a barra do setor. */
   const marca = op.porPessoa
     ? '<span class="feed-item-barra" aria-hidden="true"></span>'
     : '<span class="feed-item-avatar">' + (pessoa ? ui.avatar(pessoa) : '<span class="avatar" aria-hidden="true" title="' + esc(quem) + '">' + esc(util.iniciais(quem)) + '</span>') + '</span>';
+  /* Um botão principal por cartão: enquanto a pessoa não disse que viu, é o Ciente; depois, o próximo passo. */
+  const passo = devoCiente(a, u, equipe.pessoas) ? botaoCienteHTML(a) : botaoPassoFeedHTML(a, u);
   return '<article class="feed-item setor-' + esc(a.setorId || '') + ' ' + esc(info.classe) + '" data-servico="' + esc(a.id) + '">' +
     marca +
     '<button type="button" class="feed-item-corpo" data-acao="abrir" data-id="' + esc(a.id) + '" aria-label="' + esc(aria) + '">' +
       '<span class="feed-item-topo"><span class="feed-item-hora">' + esc(quando) + '</span>' +
-      '<span class="feed-item-quem">' + esc(quem) + '</span></span>' +
+      (agendou ? '<span class="feed-item-quem">' + esc(agendou) + '</span>' : '') + '</span>' +
       '<span class="feed-item-titulo">' + esc(titulo) + '</span>' +
-      (sub.length ? '<span class="feed-item-sub">' + sub.join(' · ') + '</span>' : '') +
+      (sub.length ? '<span class="feed-item-sub">' + sub.join(' · ') + '</span>' : '') +
+      (rota.length ? '<span class="feed-item-rota">' + rota.join('') + '</span>' : '') +
     '</button>' +
-    '<div class="feed-item-acoes">' + chipStatusFeedHTML(a, u) + botaoPassoFeedHTML(a, u) + '</div>' +
+    '<div class="feed-item-acoes">' + chipStatusFeedHTML(a, u) + passo + '</div>' +
     '</article>';
 }
 
@@ -2203,10 +2326,23 @@ function gruposPorHoraHTML(lista, u) {
   return html;
 }
 
+/**
+ * Por pessoa: o serviço aparece debaixo de cada pessoa da equipe, porque quem agenda nem sempre executa e a equipe
+ * tem mais de um nome (GRUPO-DEZ-2026 1.3). Sem equipe, vale quem registrou. Quem está em campo vem primeiro.
+ */
 function gruposPorPessoaHTML(lista, u) {
-  const grupos = util.agrupar(lista, (a) => donoDoRegistro(a) || 'sem_pessoa');
+  const grupos = new Map();
+  const por = (chave, nome, a) => {
+    if (!grupos.has(chave)) grupos.set(chave, { nome, itens: [] });
+    grupos.get(chave).itens.push(a);
+  };
+  for (const a of lista) {
+    const ids = dados.equipeDoServico(a);
+    if (ids.length) for (const id of ids) por(id, dados.nomeNaEquipe(id) || nomeDoAutor(a), a);
+    else por(donoDoRegistro(a) || 'sem_pessoa:' + nomeDoAutor(a), nomeDoAutor(a), a);
+  }
   const emCampo = (itens) => itens.some((a) => a.status === 'em_andamento' || a.status === 'a_caminho');
-  const ordenados = Array.from(grupos).map(([id, itens]) => ({ id, itens: itens.slice().sort(porHora), nome: nomeDoAutor(itens[0]) }))
+  const ordenados = Array.from(grupos.values()).map((g) => ({ nome: g.nome, itens: g.itens.slice().sort(porHora) }))
     .sort((x, y) => (emCampo(y.itens) ? 1 : 0) - (emCampo(x.itens) ? 1 : 0) || x.nome.localeCompare(y.nome, 'pt-BR'));
   return ordenados.map((g) => grupoFeedHTML(g.nome, plural(g.itens.length, 'registro', 'registros'), listaFeedHTML(g.itens, u, { porPessoa: true }))).join('');
 }
@@ -2240,25 +2376,12 @@ function grupoMeusHTML(meus, u) {
 
 /**
  * De turno hoje, sem nenhum registro e sem ter dito onde está: o que o grupo não sabe responder (1.4, item 2).
- * A conta virou a de regras.pessoasSemAviso na v4, a mesma que o quadro usa (3.4): quem marcou presença hoje já
- * avisou, e cobrar de novo quem avisou era o defeito que aparecia na faixa das vistas Por hora e Por pessoa, na
- * cobrança copiada para o grupo e no resumo do dia. As três passam por aqui, então as três ficam iguais ao quadro.
+ * A conta é a de regras.pessoasSemAviso, a mesma do bloco final do quadro. Desde 15/12/2026 ela só alimenta o resumo
+ * do dia copiado para o grupo: a faixa de ausências e a cobrança copiada saíram do feed junto com a presença
+ * (GRUPO-DEZ-2026 1.1 e seção 5, item 5).
  */
 function semRegistroHoje(iso, lista) {
   return regras.pessoasSemAviso(iso, lista);
-}
-
-function faixaAusenciasHTML(ausentes) {
-  if (!ausentes.length) return '';
-  const nomes = ausentes.map((p) => nomeCurto(p.nome));
-  const mostrados = nomes.slice(0, MAX_NOMES_AUSENTES);
-  const resto = nomes.length - mostrados.length;
-  return '<section class="feed-faixa feed-faixa-ausencias" aria-label="Quem ainda não registrou">' +
-    '<p class="feed-faixa-texto"><strong>' +
-    esc(plural(ausentes.length, 'pessoa de turno ainda não registrou nada hoje', 'pessoas de turno ainda não registraram nada hoje')) +
-    ':</strong> ' + esc(mostrados.join(', ')) + (resto > 0 ? esc(' e mais ' + resto) : '') + '</p>' +
-    '<button type="button" class="btn btn-secundario btn-pq" data-acao="cobrar">' + icone('copiar', 16) + '<span>Cobrar no grupo</span></button>' +
-    '</section>';
 }
 
 /** "Fiorino em 2 registros às 14:00", com atalho para a visão Recursos. */
@@ -2290,7 +2413,7 @@ function faixaConflitosHTML(iso, lista, u) {
     '<p class="feed-faixa-texto">' + icone('alerta', 16) + '<span>' + esc(texto) + '</span></p>' + atalho + '</section>';
 }
 
-/* ---- As duas mensagens que a gerência copia para o grupo (4.5 e 5.4) ---- */
+/* ---- O resumo do dia, que a gerência copia para o grupo (4.5 e 5.4) ---- */
 
 function contextoDoGrupo(iso, lista) {
   return {
@@ -2316,20 +2439,6 @@ function copiarDiaParaGrupo(iso, u) {
   copiarParaOGrupo(whatsapp.resumoDoDia(lista, iso, contextoDoGrupo(iso, lista)), 'Resumo do dia ' + util.fmtDataMedia(iso), u);
 }
 
-/**
- * A cobrança pronta, que a pessoa cola no grupo se quiser. O app não envia nada sozinho, nunca: não
- * existe link de grupo e mandar mensagem sem clique não é coisa que se faça (5.1).
- */
-function copiarCobrancaParaGrupo(iso, u) {
-  const ausentes = semRegistroHoje(iso, listaDoFeed(iso, u));
-  if (!ausentes.length) { ui.toast('Todo mundo de turno já registrou hoje', 'info'); return; }
-  const nomes = ausentes.map((p) => nomeCurto(p.nome)).join(', ');
-  const texto = ['*AGENDA GREEN*', '',
-    'Pessoal, ainda não vi registro de hoje, ' + util.fmtData(iso).slice(0, 5) + ': ' + nomes + '.',
-    'Quando der, mandem a mensagem de AGENDAMENTO DE SERVIÇO aqui no grupo, mesmo que seja só loja.'].join('\n');
-  copiarParaOGrupo(texto, 'Cobrança de registro em ' + util.fmtDataMedia(iso), u);
-}
-
 /* ---- Cabeçalho, resumo e segmento (4.2) ---- */
 
 function segmentoHojeHTML(atual) {
@@ -2339,7 +2448,10 @@ function segmentoHojeHTML(atual) {
     '</div>';
 }
 
-function resumoDoFeedHTML(iso, lista) {
+function resumoDoFeedHTML(iso, lista, soTotal) {
+  /* No Quadro os números grandes já contam em andamento, a realizar e concluídos: a linha fica só com a data e o
+     total, para a tela não dizer a mesma coisa duas vezes, uma em texto e outra em número. */
+  if (soTotal) return resumoDiaHTML(iso, [{ valor: lista.length, um: 'registro hoje', muitos: 'registros hoje', nenhum: 'nenhum registro hoje' }]);
   const conta = (chave) => lista.filter((a) => dados.statusSimples(a.status) === chave).length;
   const naoRealizados = conta('nao_realizado');
   /* Dia sem registro nenhum fica só com a data e "nenhum registro hoje": repetir três vezes a palavra
@@ -2360,30 +2472,164 @@ function botaoCopiarDiaHTML() {
 }
 
 /* ================================================================== */
+/* As duas faixas do topo: ciente e fechar o dia                       */
+/* (docs/redesign/GRUPO-DEZ-2026.md, seção 5, item 2)                  */
+/* ================================================================== */
+
+/** A faixa "Fechar o dia" aparece a partir das 17h, e antes disso só quando sobrou serviço aberto de dia anterior. */
+const HORA_FECHAR_O_DIA_MIN = 17 * 60;
+/** Cada faixa abre com três linhas; o resto fica atrás de "Ver mais", para a faixa não empurrar o dia para fora da tela. */
+const MAX_LINHAS_FAIXA = 3;
+
+/**
+ * "Você foi marcado em N serviços": o que no grupo era a menção com @ respondida com um joinha (GRUPO-DEZ-2026 4.4).
+ * Lista os serviços de hoje em diante em que a pessoa está na equipe e ainda não deu ciente, cada um com o botão.
+ * @param {object} u @returns {string} '' sem pendência
+ */
+function faixaCienteHTML(u) {
+  const pendentes = regras.pendentesDeCiente(u.id);
+  if (!pendentes.length) return '';
+  const aberta = estadoTela.cienteAberto || pendentes.length <= MAX_LINHAS_FAIXA;
+  const mostrados = aberta ? pendentes : pendentes.slice(0, MAX_LINHAS_FAIXA);
+  const linhas = mostrados.map((a) => {
+    const nome = dados.nomeDoServico(a);
+    const criador = a.criadoPor ? dados.usuarioPorId(a.criadoPor) : null;
+    const detalhe = [dados.nomeDoCliente(a), localDoCartao(a), carroDoCartao(a).texto].filter(Boolean).join(' · ');
+    const quando = quandoComDia(a);
+    return '<li class="hoje-faixa-item">' +
+      '<button type="button" class="hoje-faixa-corpo" data-acao="abrir" data-id="' + esc(a.id) + '" aria-label="' + esc(['Abrir', nome, quando, detalhe].filter(Boolean).join(', ')) + '">' +
+        '<span class="hoje-faixa-quando">' + esc(quando) +
+          (criador ? '<span class="hoje-faixa-por">' + esc(nomeCurto(criador.nome) + ' agendou') + '</span>' : '') + '</span>' +
+        '<span class="hoje-faixa-nome">' + esc(nome) + '</span>' +
+        (detalhe ? '<span class="hoje-faixa-detalhe">' + esc(detalhe) + '</span>' : '') +
+      '</button>' +
+      '<div class="hoje-faixa-acoes">' + botaoCienteHTML(a) + '</div></li>';
+  }).join('');
+  const resto = pendentes.length - mostrados.length;
+  return '<section class="hoje-faixa hoje-faixa-ciente" aria-labelledby="hoje-ciente-titulo">' +
+    '<h2 class="hoje-faixa-titulo" id="hoje-ciente-titulo">' + esc('Você foi marcado em ' + plural(pendentes.length, 'serviço', 'serviços')) + '</h2>' +
+    '<p class="hoje-faixa-sub">Toque em Ciente para quem agendou saber que você viu.</p>' +
+    '<ul class="hoje-faixa-lista">' + linhas + '</ul>' +
+    (resto > 0 ? '<button type="button" class="hoje-faixa-mais" data-acao="ciente-ver-todos">' + esc('Ver mais ' + resto) + '</button>' : '') +
+    '</section>';
+}
+
+/**
+ * Os serviços da faixa "Fechar o dia": ainda a realizar ou em andamento. A gestão vê os de todo mundo; os demais, os
+ * que criaram ou em que estão na equipe. Antes das 17h só entram os de dias anteriores, que ninguém fechou.
+ * @param {string} iso @param {object} u @returns {object[]} do mais antigo para o mais novo
+ */
+function servicosParaFechar(iso, u) {
+  let lista = regras.servicosParaFecharODia(iso, { usuario: u, soMeus: !dados.ehGestao(u) }).filter((a) => dados.visivelNoFeed(a, u));
+  if (iso === util.hojeISO() && util.agoraMin() < HORA_FECHAR_O_DIA_MIN) lista = lista.filter((a) => a.data < iso);
+  return lista;
+}
+
+/**
+ * A faixa "Fechar o dia" (GRUPO-DEZ-2026 4.2): no grupo a caixa nasce em "Em andamento" e fica assim para sempre. Aqui
+ * cada serviço aberto se resolve com um toque: Concluído, Não realizado (pede o motivo) ou Passar para amanhã.
+ * @param {string} iso @param {object} u @returns {string} '' quando não há o que fechar
+ */
+function faixaFecharODiaHTML(iso, u) {
+  const lista = servicosParaFechar(iso, u);
+  if (!lista.length) return '';
+  const antigos = lista.filter((a) => a.data < iso).length;
+  const aberta = estadoTela.fecharAberto || lista.length <= MAX_LINHAS_FAIXA;
+  const mostrados = aberta ? lista : lista.slice(0, MAX_LINHAS_FAIXA);
+  const botao = (a, acao, rotulo, classe, caminho, curto) => {
+    const travado = caminho && !caminho.ok;
+    return '<button type="button" class="btn btn-secundario hoje-fechar-botao' + (classe ? ' ' + classe : '') + '" data-acao="' + acao + '" data-id="' + esc(a.id) + '"' +
+      (travado ? ' disabled title="' + esc(caminho.motivo || '') + '"' : '') +
+      ' aria-label="' + esc(rotulo + ': ' + dados.nomeDoServico(a)) + '">' +
+      (curto ? '<span class="hoje-fechar-longo">' + esc(rotulo) + '</span><span class="hoje-fechar-curto" aria-hidden="true">' + esc(curto) + '</span>' : esc(rotulo)) +
+      '</button>';
+  };
+  const linhas = mostrados.map((a) => {
+    const nome = dados.nomeDoServico(a);
+    const simples = dados.STATUS_SIMPLES[dados.statusSimples(a.status)];
+    const quando = a.data === iso ? quandoDoCartao(a) : quandoComDia(a);
+    const equipe = dados.juntarNomes(dados.cientesDe(a).map((p) => p.nome).concat(String(a.responsavelTexto || '').trim() || []));
+    const detalhe = [dados.nomeDoCliente(a), equipe, carroDoCartao(a).texto].filter(Boolean).join(' · ');
+    return '<li class="hoje-faixa-item">' +
+      '<button type="button" class="hoje-faixa-corpo" data-acao="abrir" data-id="' + esc(a.id) + '" aria-label="' + esc(['Abrir', nome, quando, simples.rotulo, detalhe].filter(Boolean).join(', ')) + '">' +
+        '<span class="hoje-faixa-quando">' + esc(quando) + '<span class="hoje-faixa-por">' + esc(simples.rotulo) + '</span></span>' +
+        '<span class="hoje-faixa-nome">' + esc(nome) + '</span>' +
+        (detalhe ? '<span class="hoje-faixa-detalhe">' + esc(detalhe) + '</span>' : '') +
+      '</button>' +
+      '<div class="hoje-faixa-acoes hoje-fechar-acoes">' +
+        botao(a, 'fechar-concluir', 'Concluído', 'hoje-fechar-ok', caminhoSimples(a, u, 'concluido'), '') +
+        botao(a, 'fechar-nao', 'Não realizado', '', caminhoSimples(a, u, 'nao_realizado'), '') +
+        botao(a, 'fechar-amanha', 'Passar para amanhã', '', null, 'Amanhã') +
+      '</div></li>';
+  }).join('');
+  const resto = lista.length - mostrados.length;
+  const deAntes = antigos === lista.length ? (antigos === 1 ? 'de dia anterior' : 'de dias anteriores') : plural(antigos, 'de dia anterior', 'de dias anteriores');
+  const sub = plural(lista.length, 'serviço ainda aberto', 'serviços ainda abertos') + (antigos ? ', ' + deAntes : '') + '.';
+  return '<section class="hoje-faixa hoje-faixa-fechar" aria-labelledby="hoje-fechar-titulo">' +
+    '<h2 class="hoje-faixa-titulo" id="hoje-fechar-titulo">Fechar o dia</h2>' +
+    '<p class="hoje-faixa-sub">' + esc(sub) + '</p>' +
+    '<ul class="hoje-faixa-lista">' + linhas + '</ul>' +
+    (resto > 0 ? '<button type="button" class="hoje-faixa-mais" data-acao="fechar-ver-todos">' + esc('Ver mais ' + resto) + '</button>' : '') +
+    '</section>';
+}
+
+/**
+ * "Passar para amanhã" de um toque: regras.passarParaAmanha leva o serviço para o próximo dia aberto mantendo o
+ * quando, e o toast oferece desfazer por 5 segundos. O aviso para a equipe só sai depois da janela de desfazer.
+ */
+function passarServicoParaAmanha(id, u) {
+  const r = regras.passarParaAmanha(id, u);
+  if (!r.ok) { ui.toast(r.erro || 'Não foi possível passar para amanhã', 'erro'); return; }
+  const antes = r.antes;
+  const destino = minusculaInicial(util.rotuloDia(r.agendamento.data));
+  const conflito = (r.conflitos || []).some((c) => c.severidade && c.severidade !== 'aviso') ? '. Confira o dia novo, há conflito' : '';
+  ui.toastDesfazer('Passado para ' + destino + conflito, {
+    ms: MS_DESFAZER,
+    aoDesfazer: () => {
+      try {
+        /* Volta tudo o que o adiamento mexeu, sem avisar a equipe de novo: para ela nada chegou a mudar. */
+        dados.semAvisoDeEquipe(() => dados.repo.atualizar('agendamentos', id, {
+          data: antes.data, quando: dados.quandoDe(antes), horaInicio: antes.horaInicio, horaFim: antes.horaFim, status: antes.status,
+          ordemRota: antes.ordemRota == null ? null : antes.ordemRota, depoisDeId: antes.depoisDeId || null,
+          cientes: (antes.cientes || []).slice(), reagendamentos: (antes.reagendamentos || []).slice()
+        }));
+      } catch (erro) {
+        ui.toast('Não consegui desfazer. Abra o serviço e confira a data', 'erro');
+      }
+    },
+    aoConfirmar: r.notificar
+  });
+}
+
+/* ================================================================== */
 /* "Onde estou" e o quadro do dia (DIRECAO-3, seções 2.5 e 3)          */
 /* ================================================================== */
 
-/* Unidade declarada, e é o que permite ler a tela sem pensar: os números
-   grandes e os grupos do quadro contam PESSOAS; a linha de resumo e o feed
-   contam REGISTROS (2.2 e 3.4). São duas leituras do mesmo dia. */
-
 /**
- * Grupos de pessoas do quadro, na ordem da 3.2: estes vêm antes do bloco "Sem aviso" (3.5), e GRUPOS_QUADRO_FIM vem
- * depois dele. "Com agenda, sem lugar" é o grupo de quem já mandou a agenda de hoje mas não disse onde está: não é
- * gente de cobrar, então não pode estar em "Sem aviso", e não tem lugar, então não cabe em nenhum dos lugares.
- * O id "sem_lugar" e o rótulo moram aqui, porque não é lugar de dados.LUGARES.
+ * O quadro desde dezembro de 2026 (GRUPO-DEZ-2026, seção 5, itens 2 e 5): o grupo parou de mandar "Galpão" e "Em
+ * loja", então agrupar gente por lugar deixou de ser a leitura principal. Agora o quadro abre pelos SERVIÇOS, com os
+ * que estão em andamento na frente; os lugares continuam, na coluna do lado, só para quem disse onde está; e quem
+ * não tem serviço nem lugar fica num bloco final simples, sem cobrança em destaque.
+ * Os grupos de lugar, na ordem: quem está em serviço não repete aqui, porque já aparece na equipe do cartão.
  */
-const GRUPOS_QUADRO = ['servico', 'loja', 'galpao', 'rua', 'outro', 'sem_lugar'];
-const GRUPOS_QUADRO_FIM = ['folga'];
-const ROTULOS_GRUPO = { sem_aviso: 'Sem aviso', sem_lugar: 'Com agenda, sem lugar' };
+const GRUPOS_LUGAR = ['loja', 'galpao', 'rua', 'outro', 'folga'];
 
-/** Os quatro números fixos (3.4). "Atrasados" é o quinto, condicional, e entra só quando é maior que zero. */
+/** Os três números fixos, que contam serviços. Os condicionais entram só quando são maiores que zero. */
 const NUMEROS_QUADRO = [
-  { id: 'servico', rotulo: 'Em serviço' },
-  { id: 'loja', rotulo: 'Na loja' },
-  { id: 'galpao', rotulo: 'No galpão' },
-  { id: 'sem_aviso', rotulo: 'Sem aviso' }
+  { id: 'em_andamento', rotulo: 'Em andamento' },
+  { id: 'agendado', rotulo: 'A realizar' },
+  { id: 'concluido', rotulo: 'Concluídos' }
 ];
+const NUMEROS_CONDICIONAIS = [
+  { id: 'atrasados', rotulo: 'Atrasados' },
+  { id: 'sem_ciente', rotulo: 'Sem ciente' }
+];
+const FOCOS_QUADRO = NUMEROS_QUADRO.concat(NUMEROS_CONDICIONAIS).map((n) => n.id);
+/* A cor de cada número mora em css/quadro.css; "Sem ciente" é o único tracejado da tela. */
+const CLASSE_NUMERO = {
+  em_andamento: 'quadro-cor-st-em-andamento', agendado: 'quadro-cor-st-confirmado', concluido: 'quadro-cor-st-concluido',
+  atrasados: 'quadro-cor-st-atrasado', sem_ciente: 'quadro-num-sem-ciente'
+};
 
 /** Perfis que abrem a tela Hoje no quadro (3.1). Quem trocar de vista fica trocado, porque a preferência grava. */
 const PERFIS_QUADRO = ['admin', 'diretor', 'gerente', 'supervisor'];
@@ -2394,7 +2640,6 @@ const FITA_ATE_MIN = 19 * 60;
 const FITA_FAIXA_MIN = FITA_ATE_MIN - FITA_DE_MIN;
 const FITA_DURACAO_PADRAO = 60;
 const FITA_DURACAO_MIN = 15;
-const MAX_PROXIMAS_HORAS = 5;
 
 const agrupamentoPadrao = (u) => (u && PERFIS_QUADRO.includes(u.perfil) ? 'quadro' : 'hora');
 
@@ -2457,28 +2702,26 @@ function detalheDaPresenca(p) {
   return partes.join(', ');
 }
 
-/** O bloco de depois do toque: barra de 4 px na cor do lugar, ícone, rótulo, detalhe e o botão "Trocar". */
-function blocoPresencaHTML(p) {
-  const l = dados.lugarPorId(p.lugar);
-  const detalhe = detalheDaPresenca(p);
-  return '<div class="onde-atual ' + esc(classeLugar(p.lugar)) + '" data-lugar="' + esc(p.lugar) + '">' +
-    '<span class="onde-atual-barra" aria-hidden="true"></span>' +
-    '<span class="onde-atual-icone">' + icone(l.icone, 20) + '</span>' +
-    '<span class="onde-atual-texto">' +
-      '<span class="onde-atual-rotulo">' + esc(dados.nomeDoLugar(p)) + '</span>' +
-      (detalhe ? '<span class="onde-atual-detalhe">' + esc(detalhe) + '</span>' : '') +
-    '</span>' +
-    '<button type="button" class="btn btn-secundario btn-pq onde-trocar" data-acao="onde-trocar">Trocar</button>' +
-    '</div>';
-}
-
 /**
- * A faixa "Onde estou": a primeira coisa da tela Hoje, em todas as vistas e para todo perfil (2.5).
+ * "Onde estou" desde dezembro de 2026 (GRUPO-DEZ-2026, seção 5, item 5): o grupo parou de usar a presença de uma
+ * palavra, então a faixa saiu do topo e virou uma linha discreta no fim do bloco de resumo, com o lugar atual e
+ * "Trocar". O toque abre, logo abaixo, os mesmos cinco botões de antes; nada do que gravava mudou.
  * @param {object} u @param {string} iso @returns {string}
  */
-function faixaOndeEstouHTML(u, iso) {
-  const p = estadoTela.ondeTrocar ? null : regras.presencaEfetiva(u.id, iso);
-  const corpo = p ? blocoPresencaHTML(p) : botoesLugarHTML('');
+function linhaOndeEstouHTML(u, iso) {
+  const p = regras.presencaEfetiva(u.id, iso);
+  const aberto = !!estadoTela.ondeTrocar;
+  const lugar = p ? dados.lugarPorId(p.lugar) : null;
+  const detalhe = p ? detalheDaPresenca(p) : '';
+  const texto = p
+    ? '<span class="onde-linha-lugar">' + esc(dados.nomeDoLugar(p)) + '</span>' + (detalhe ? '<span class="onde-linha-detalhe">' + esc(detalhe) + '</span>' : '')
+    : '<span class="onde-linha-detalhe">não informado</span>';
+  const linha = '<div class="onde-linha' + (p ? ' ' + esc(classeLugar(p.lugar)) : '') + '">' +
+    '<span class="onde-linha-ponto" aria-hidden="true"></span>' +
+    '<span class="onde-linha-texto"><span class="onde-linha-rotulo">Onde estou:</span>' + texto + '</span>' +
+    '<button type="button" class="onde-linha-trocar" data-acao="onde-trocar" aria-expanded="' + (aberto ? 'true' : 'false') + '" aria-controls="onde-painel">' +
+      (aberto ? 'Fechar' : (p ? 'Trocar' : 'Informar')) + '</button></div>';
+  if (!aberto) return linha;
   /* O serviço em andamento vence o check-in (2.2), então quem toca "No galpão" no meio de uma entrega continua
      aparecendo em serviço. Sem uma linha dizendo isso, o toque parece não ter funcionado. */
   const guardado = p && p.lugar === 'servico' ? dados.presencaDoDia(u.id, iso) : null;
@@ -2491,9 +2734,7 @@ function faixaOndeEstouHTML(u, iso) {
     ? '<button type="button" class="onde-link" data-acao="onde-outra-pessoa">' + icone('usuarios', 16) +
       '<span>Marcar por outra pessoa</span></button>'
     : '';
-  return '<section class="onde" aria-labelledby="onde-titulo">' +
-    '<h2 class="onde-titulo" id="onde-titulo">Onde você está</h2>' +
-    corpo + nota + porOutra + '</section>';
+  return linha + '<section class="onde" id="onde-painel" aria-label="Dizer onde você está">' + botoesLugarHTML('') + nota + porOutra + '</section>';
 }
 
 /** Grava o check-in de um toque. Devolve true quando gravou. Efeitos: dados.marcarPresenca, toast, rerender. */
@@ -2613,12 +2854,13 @@ function pessoasDoQuadro(iso, u) {
 }
 
 /**
- * Uma leitura só do dia, já com tudo o que o quadro precisa por pessoa: onde está, se tem atraso, o próximo
- * compromisso e se é gente de cobrar. Cada pessoa cai em exatamente um grupo. Quem não tem presença efetiva se
- * divide em dois: "Sem aviso" é só quem não mandou nem agenda nem lugar, a mesma lista de regras.pessoasSemAviso
- * que o número grande, o texto de cobrança e o aviso no app usam (3.4 e 3.5), para a gerência nunca ler um número
- * e cobrar outro; quem mandou a agenda mas não disse o lugar vai para "Com agenda, sem lugar".
- * @param {string} iso @param {object} u @returns {{itens:object[], registros:object[], numeros:object[], cobrar:object[]}}
+ * Uma leitura só do dia, com as duas metades do quadro. Os SERVIÇOS do feed, cada um com o estado enxuto, se está
+ * atrasado e se alguém da equipe ainda não deu ciente; e as PESSOAS, cada uma no grupo do lugar onde está. Quem não
+ * tem presença se divide em dois: "sem_lugar" tem serviço hoje e já aparece na equipe de algum cartão; "sem_aviso"
+ * não tem serviço nem lugar, a mesma lista de regras.pessoasSemAviso que o pedido de agenda usa, e vai para o bloco
+ * final. Os números contam serviços.
+ * @param {string} iso @param {object} u
+ * @returns {{itens:object[], registros:object[], servicos:{a:object, chave:string, atrasado:boolean, semCiente:boolean}[], numeros:object[]}}
  */
 function dadosDoQuadro(iso, u) {
   const registros = dados.agendamentosDoDia(iso).filter(naoCancelado);
@@ -2626,131 +2868,92 @@ function dadosDoQuadro(iso, u) {
   const pessoas = pessoasDoQuadro(iso, u);
   const agoraMs = Date.now();
   const doQuadro = new Set(pessoas.map((p) => p.id));
-  /* Quem não mandou nem agenda nem lugar: é esta lista, e só ela, que vai no texto de cobrança (3.5). */
-  const cobranca = new Set(regras.pessoasSemAviso(iso, registros, presencas).filter((p) => doQuadro.has(p.id)).map((p) => p.id));
+  const semNada = new Set(regras.pessoasSemAviso(iso, registros, presencas).filter((p) => doQuadro.has(p.id)).map((p) => p.id));
   const itens = pessoas.map((pessoa) => {
     const meus = registros.filter((a) => regras.expandirPessoas(a).has(pessoa.id)).sort(porHora);
     const presenca = regras.presencaEfetiva(pessoa.id, iso, null, { usuario: pessoa, agendamentos: registros, presencas });
     const servico = presenca && presenca.servicoId ? meus.find((a) => a.id === presenca.servicoId) || null : null;
     const proximo = meus.find((a) => !regras.statusFinal(a.status) && a !== servico) || null;
     return {
-      pessoa,
-      presenca,
-      servico,
-      proximo,
+      pessoa, presenca, servico, proximo,
       atrasado: meus.some((a) => !!regras.atrasoDe(a, agoraMs)),
-      cobrar: cobranca.has(pessoa.id),
-      grupo: presenca ? presenca.lugar : (cobranca.has(pessoa.id) ? 'sem_aviso' : 'sem_lugar')
+      grupo: presenca ? presenca.lugar : (semNada.has(pessoa.id) ? 'sem_aviso' : 'sem_lugar')
     };
   });
-  const conta = (id) => itens.filter((x) => x.grupo === id).length;
-  const atrasados = itens.filter((x) => x.atrasado).length;
-  const numeros = NUMEROS_QUADRO.map((n) => ({ id: n.id, rotulo: n.rotulo, valor: conta(n.id) }));
+  const servicos = registros.filter((a) => dados.visivelNoFeed(a, u)).map((a) => ({
+    a,
+    chave: dados.statusSimples(a.status),
+    atrasado: !!regras.atrasoDe(a, agoraMs),
+    semCiente: regras.statusAtivo(a.status) && dados.cientesDe(a).some((p) => !p.ciente)
+  }));
+  const conta = (teste) => servicos.filter(teste).length;
+  const numeros = NUMEROS_QUADRO.map((n) => ({ id: n.id, rotulo: n.rotulo, valor: conta((s) => s.chave === n.id) }));
+  const atrasados = conta((s) => s.atrasado);
+  const semCiente = conta((s) => s.semCiente);
   if (atrasados > 0) numeros.push({ id: 'atrasados', rotulo: 'Atrasados', valor: atrasados });
-  return { itens, registros, numeros, cobrar: itens.filter((x) => x.cobrar) };
+  if (semCiente > 0) numeros.push({ id: 'sem_ciente', rotulo: 'Sem ciente', valor: semCiente });
+  return { itens, registros, servicos, numeros };
 }
 
-/** Cor da barra de cada número (3.4): a dos lugares vem de dados.LUGARES, e os dois próprios ficam aqui. */
-function classeNumero(id) {
-  if (id === 'sem_aviso') return 'quadro-num-sem-aviso';
-  if (id === 'atrasados') return 'quadro-cor-st-atrasado';
-  return classeLugar(id);
-}
-
-/** Os números grandes, que filtram o quadro ao toque e soltam o filtro no segundo toque (3.2, item 2). */
+/** Os números grandes, que filtram os serviços do quadro ao toque e soltam o filtro no segundo toque. Zero não grita. */
 function numerosQuadroHTML(numeros, foco) {
   const cartoes = numeros.map((n) => {
     const ativo = foco === n.id;
-    const rotuloAria = n.rotulo + ', ' + plural(n.valor, 'pessoa', 'pessoas') + (ativo ? '. Toque para tirar o filtro' : '. Toque para filtrar o quadro');
-    return '<button type="button" class="quadro-numero ' + esc(classeNumero(n.id)) + '" data-acao="quadro-foco" data-valor="' + esc(n.id) + '"' +
+    const rotuloAria = n.rotulo + ', ' + plural(n.valor, 'serviço', 'serviços') + (ativo ? '. Toque para tirar o filtro' : '. Toque para filtrar o quadro');
+    return '<button type="button" class="quadro-numero ' + esc(CLASSE_NUMERO[n.id] || '') + '" data-acao="quadro-foco" data-valor="' + esc(n.id) + '"' +
+      (n.valor ? '' : ' data-zero') +
       ' aria-pressed="' + (ativo ? 'true' : 'false') + '" aria-label="' + esc(rotuloAria) + '">' +
       '<span class="quadro-numero-valor">' + esc(String(n.valor)) + '</span>' +
       '<span class="quadro-numero-rotulo">' + esc(n.rotulo) + '</span></button>';
   }).join('');
-  return '<div class="quadro-numeros" role="group" aria-label="Pessoas hoje, por lugar">' + cartoes + '</div>' +
-    '<p class="quadro-unidade">Cada número conta pessoas. A linha de cima conta registros.</p>';
+  return '<div class="quadro-numeros" role="group" aria-label="Serviços de hoje, por estado">' + cartoes + '</div>';
 }
 
-/** O cartão de pessoa (3.2): avatar de 56 px, primeiro nome, o lugar, desde que horas e o próximo compromisso. */
-function cartaoPessoaQuadroHTML(item, gestao) {
+/** O cartão de pessoa dos grupos de lugar: avatar, primeiro nome, o lugar, desde que horas e o próximo compromisso. */
+function cartaoPessoaQuadroHTML(item) {
   const p = item.pessoa;
-  const semAviso = item.grupo === 'sem_aviso';
-  const semLugar = item.grupo === 'sem_lugar';
-  const lugar = semAviso || semLugar ? null : dados.lugarPorId(item.grupo);
-  /* Duas situações sem presença, em dois grupos: quem não mandou nada está "Sem aviso" e é quem a gerência cobra;
-     quem mandou a agenda mas não disse o lugar aparece como "Não disse onde está", porque chamar de sem aviso
-     quem já postou a agenda seria acusar errado. */
-  const rotulo = semAviso ? 'Sem aviso' : (semLugar ? 'Não disse onde está' : dados.nomeDoLugar(item.presenca));
-  const nomeIcone = semAviso ? 'pontos' : (semLugar ? 'calendario' : lugar.icone);
+  const lugar = dados.lugarPorId(item.grupo);
   const linhas = [];
-  if (item.servico) {
-    const cliente = dados.nomeDoCliente(item.servico);
-    linhas.push({ classe: 'quadro-pessoa-fazendo', texto: [dados.nomeDoServico(item.servico), cliente].filter(Boolean).join(', ') });
-  }
   if (item.presenca && item.presenca.desde) linhas.push({ classe: 'quadro-pessoa-desde', texto: 'desde ' + item.presenca.desde });
   else if (item.presenca && item.presenca.origem === 'escala') linhas.push({ classe: 'quadro-pessoa-desde', texto: 'pela escala' });
-  /* Quem não avisou nada ganha o botão de pedir no lugar do compromisso (3.2 e 3.5); quem tem registro mas não
-     disse o lugar mostra o compromisso, porque pedir agenda a quem já mandou agenda é pedir o que já veio. */
-  const rodape = semAviso && gestao
-    ? '<button type="button" class="btn btn-secundario btn-pq quadro-pedir" data-acao="pedir-pessoa" data-id="' + esc(p.id) + '">Pedir agenda</button>'
-    : (item.proximo
-      ? '<p class="quadro-pessoa-prox">' + esc([dados.rotuloPeriodo(item.proximo) || 'Sem hora', dados.nomeDoServico(item.proximo)].join(', ')) + '</p>'
-      : '');
-  const corpo = linhas.map((l) => '<p class="' + l.classe + '">' + esc(l.texto) + '</p>').join('');
-  const classe = semAviso ? 'quadro-pessoa-sem-aviso' : (semLugar ? 'quadro-pessoa-sem-lugar' : classeLugar(item.grupo));
-  return '<article class="quadro-pessoa ' + esc(classe) + '" data-grupo="' + esc(item.grupo) + '">' +
+  if (item.proximo) linhas.push({ classe: 'quadro-pessoa-prox', texto: [quandoDoCartao(item.proximo), dados.nomeDoServico(item.proximo)].join(', ') });
+  return '<article class="quadro-pessoa ' + esc(classeLugar(item.grupo)) + '" data-grupo="' + esc(item.grupo) + '">' +
     '<span class="quadro-pessoa-barra" aria-hidden="true"></span>' +
     ui.avatar(p, { tamanho: 'g', status: true }) +
     '<div class="quadro-pessoa-corpo">' +
-      '<p class="quadro-pessoa-nome"><span class="quadro-pessoa-nome-txt">' + esc(util.primeiroNome(p.nome)) + '</span>' +
+      '<p class="quadro-pessoa-nome"><span class="quadro-pessoa-nome-txt">' + esc(dados.nomeNaEquipe(p) || util.primeiroNome(p.nome)) + '</span>' +
         (item.atrasado ? '<span class="quadro-pessoa-atraso">Atrasado</span>' : '') + '</p>' +
-      '<p class="quadro-pessoa-lugar">' + icone(nomeIcone, 16) + '<span>' + esc(rotulo) + '</span></p>' +
-      corpo + rodape +
+      '<p class="quadro-pessoa-lugar">' + icone(lugar.icone, 16) + '<span>' + esc(dados.nomeDoLugar(item.presenca)) + '</span></p>' +
+      linhas.map((l) => '<p class="' + l.classe + '">' + esc(l.texto) + '</p>').join('') +
     '</div></article>';
 }
 
-/** Um grupo de pessoas, com o título em 12 px caixa alta e a contagem em pessoas. */
-function grupoQuadroHTML(id, itens, gestao) {
-  const rotulo = ROTULOS_GRUPO[id] || dados.lugarPorId(id).rotulo;
+/** Um grupo de pessoas por lugar, com o título em 12 px caixa alta e a contagem em pessoas. */
+function grupoQuadroHTML(id, itens) {
   return '<section class="quadro-grupo" data-grupo="' + esc(id) + '">' +
-    '<h3 class="quadro-grupo-titulo">' + esc(rotulo) + '<span class="quadro-grupo-qtd">' + esc(plural(itens.length, 'pessoa', 'pessoas')) + '</span></h3>' +
-    '<div class="quadro-cartoes">' + itens.map((x) => cartaoPessoaQuadroHTML(x, gestao)).join('') + '</div></section>';
+    '<h3 class="quadro-grupo-titulo">' + esc(dados.lugarPorId(id).rotulo) + '<span class="quadro-grupo-qtd">' + esc(plural(itens.length, 'pessoa', 'pessoas')) + '</span></h3>' +
+    '<div class="quadro-cartoes">' + itens.map((x) => cartaoPessoaQuadroHTML(x)).join('') + '</div></section>';
 }
 
 /**
- * O bloco "Quem ainda não avisou" (3.5): a lista, e os dois botões. "Pedir a agenda" copia o texto para o grupo;
- * "Avisar no app" dispara a notificação interna. O app não envia nada sozinho para o WhatsApp, nunca.
+ * O bloco final: quem está de turno, não tem serviço hoje e não disse onde está. É lista de nomes, sem cartão
+ * tracejado e sem botão de cobrança em destaque, porque o grupo deixou de mandar presença (GRUPO-DEZ-2026 1.1). Para
+ * a gestão ficam dois atalhos discretos: o pedido de agenda copiado para o grupo e o aviso no app. O app não envia
+ * nada sozinho para o WhatsApp, nunca.
  */
-function blocoSemAvisoHTML(itens, cobrar, gestao) {
-  const corpo = itens.length
-    ? '<div class="quadro-cartoes">' + itens.map((x) => cartaoPessoaQuadroHTML(x, gestao)).join('') + '</div>'
-    : '<p class="quadro-tudo-certo">' + icone('check', 18) + '<span>Todo mundo já avisou</span></p>';
-  const botoes = gestao && cobrar.length
-    ? '<div class="quadro-semaviso-acoes">' +
-      '<button type="button" class="btn btn-primario" data-acao="pedir-agenda">' + icone('copiar', 18) + '<span>Pedir a agenda</span></button>' +
-      '<button type="button" class="btn btn-secundario" data-acao="avisar-app">' + icone('sino', 18) + '<span>Avisar no app</span></button>' +
+function blocoSemServicoHTML(itens, gestao) {
+  if (!itens.length) return '';
+  const nomes = itens.map((x) => '<li class="quadro-livre">' + ui.avatar(x.pessoa, { tamanho: 'pq' }) +
+    '<span>' + esc(dados.nomeNaEquipe(x.pessoa) || util.primeiroNome(x.pessoa.nome)) + '</span></li>').join('');
+  const acoes = gestao
+    ? '<div class="quadro-livres-acoes">' +
+      '<button type="button" class="btn btn-fantasma btn-pq" data-acao="pedir-agenda">' + icone('copiar', 16) + '<span>Copiar pedido de agenda</span></button>' +
+      '<button type="button" class="btn btn-fantasma btn-pq" data-acao="avisar-app">' + icone('sino', 16) + '<span>Avisar no app</span></button>' +
       '</div>'
     : '';
-  return '<section class="quadro-grupo quadro-semaviso" data-grupo="sem_aviso">' +
-    '<h3 class="quadro-grupo-titulo">Sem aviso<span class="quadro-grupo-qtd">' + esc(plural(itens.length, 'pessoa', 'pessoas')) + '</span></h3>' +
-    corpo + botoes + '</section>';
-}
-
-/** "Próximas horas", a coluna da direita do desktop (3.3): o que ainda vai começar hoje. */
-function proximasHorasHTML(registros) {
-  const agora = util.agoraMin();
-  const itens = registros
-    .filter((a) => a.horaInicio && !regras.statusFinal(a.status) && min(a.horaInicio) >= agora)
-    .sort(porHora).slice(0, MAX_PROXIMAS_HORAS);
-  if (!itens.length) return '';
-  return '<section class="quadro-proximas">' +
-    '<h3 class="quadro-grupo-titulo">Próximas horas</h3>' +
-    '<ul class="quadro-proximas-lista">' + itens.map((a) => {
-      const cliente = dados.nomeDoCliente(a);
-      return '<li><button type="button" class="quadro-proxima" data-acao="abrir" data-id="' + esc(a.id) + '">' +
-        '<span class="quadro-proxima-hora">' + esc(a.horaInicio) + '</span>' +
-        '<span class="quadro-proxima-nome">' + esc(dados.nomeDoServico(a) + (cliente ? ', ' + cliente : '')) + '</span></button></li>';
-    }).join('') + '</ul></section>';
+  return '<section class="quadro-grupo quadro-livres-bloco" data-grupo="sem_aviso">' +
+    '<h3 class="quadro-grupo-titulo">Sem serviço e sem lugar<span class="quadro-grupo-qtd">' + esc(plural(itens.length, 'pessoa', 'pessoas')) + '</span></h3>' +
+    '<ul class="quadro-livres">' + nomes + '</ul>' + acoes + '</section>';
 }
 
 const pctFita = (m) => ((util.clamp(m, FITA_DE_MIN, FITA_ATE_MIN) - FITA_DE_MIN) / FITA_FAIXA_MIN) * 100;
@@ -2811,47 +3014,48 @@ function linhaDoDiaHTML(iso, registros) {
     '</section>';
 }
 
-/** O filtro dos números grandes: um grupo, ou só quem está atrasado. */
-function aplicarFocoQuadro(itens, foco) {
-  if (!foco) return itens;
-  if (foco === 'atrasados') return itens.filter((x) => x.atrasado);
-  return itens.filter((x) => x.grupo === foco);
-}
-
 /**
- * O quadro do dia: números grandes, grupos de pessoas, o bloco de quem não avisou, as próximas horas e a linha do dia.
- * @param {string} iso @param {object} u @param {{quadroFoco:string}} estado @returns {string}
+ * O quadro do dia: os números, os serviços por estado (em andamento na frente), as pessoas por lugar com o bloco de
+ * quem está sem serviço, e a linha do dia. Para a gestão o agrupamento principal é o dos serviços; para os demais os
+ * lugares vêm antes no celular. No desktop os serviços ficam na coluna larga e as pessoas na coluna do lado.
+ * @param {string} iso @param {object} u @param {{quadroFoco:string}} estado @param {string} vazioHTML estado vazio do dia sem serviço
+ * @returns {string}
  */
-function quadroHTML(iso, u, estado) {
+function quadroHTML(iso, u, estado, vazioHTML) {
   const gestao = dados.ehGestao(u);
   const d = dadosDoQuadro(iso, u);
   const foco = d.numeros.some((n) => n.id === estado.quadroFoco) ? estado.quadroFoco : '';
-  const visiveis = aplicarFocoQuadro(d.itens, foco);
-  const gruposDe = (ids) => ids
-    .map((id) => ({ id, itens: visiveis.filter((x) => x.grupo === id) }))
+  const noFoco = (s) => !foco || (foco === 'atrasados' ? s.atrasado : (foco === 'sem_ciente' ? s.semCiente : s.chave === foco));
+  const visiveis = d.servicos.filter(noFoco);
+  const bloco = (chave, titulo, textoVazio) => {
+    const itens = visiveis.filter((s) => s.chave === chave).map((s) => s.a).sort(porHora);
+    if (!itens.length && !textoVazio) return '';
+    return '<section class="quadro-grupo quadro-servicos" data-grupo="' + esc(chave) + '">' +
+      '<h3 class="quadro-grupo-titulo">' + esc(titulo) +
+        (itens.length ? '<span class="quadro-grupo-qtd">' + esc(plural(itens.length, 'serviço', 'serviços')) + '</span>' : '') + '</h3>' +
+      (itens.length ? listaFeedHTML(itens, u, {}) : '<p class="quadro-calmo">' + esc(textoVazio) + '</p>') +
+      '</section>';
+  };
+  let principais;
+  if (!d.servicos.length) principais = vazioHTML || '';
+  else if (!visiveis.length) principais = '<p class="quadro-calmo">Nenhum serviço neste filtro</p>';
+  else principais = bloco('em_andamento', 'Em andamento', foco ? '' : 'Nenhum serviço em andamento agora') + bloco('agendado', 'A realizar', '');
+  const encerrados = bloco('concluido', 'Concluídos', '') + bloco('nao_realizado', 'Não realizados', '');
+  const lugares = GRUPOS_LUGAR
+    .map((id) => ({ id, itens: d.itens.filter((x) => x.grupo === id) }))
     .filter((g) => g.itens.length)
-    .map((g) => grupoQuadroHTML(g.id, g.itens, gestao)).join('');
-  /* A ordem do DOM é a ordem da 3.2, com "Sem aviso" antes de "Folga": os grupos de cima, o bloco lateral e os
-     grupos de baixo. No celular é a ordem de leitura; no desktop o CSS leva o lateral para a coluna da direita. */
-  const grupos = gruposDe(GRUPOS_QUADRO);
-  const gruposFim = gruposDe(GRUPOS_QUADRO_FIM);
-  const semAviso = visiveis.filter((x) => x.grupo === 'sem_aviso');
-  /* "Sem aviso" aparece mesmo vazio, porque o zero ali é a informação que a gerência quer (3.2). Com o filtro em
-     outro número ele sai, senão a tela diria "todo mundo avisou" enquanto mostra só a gente da loja. */
-  const temGente = d.itens.length > 0;
-  const lado = (temGente && (foco === '' || foco === 'sem_aviso') ? blocoSemAvisoHTML(semAviso, d.cobrar, gestao) : '') +
-    proximasHorasHTML(d.registros);
-  /* Dia sem ninguém de turno (domingo, feriado) não é "todo mundo avisou": é dia sem escala, e a frase diz isso. */
-  const aviso = (!temGente || (!grupos && !gruposFim && !semAviso.length))
-    ? '<p class="quadro-tudo-certo">' + icone('info', 18) + '<span>' +
-      esc(temGente ? 'Ninguém neste filtro' : 'Ninguém de turno hoje') + '</span></p>'
-    : '';
+    .map((g) => grupoQuadroHTML(g.id, g.itens)).join('');
+  const lado = lugares + blocoSemServicoHTML(d.itens.filter((x) => x.grupo === 'sem_aviso'), gestao);
+  const partes = {
+    grupos: principais ? '<div class="quadro-grupos">' + principais + '</div>' : '',
+    lado: lado ? '<aside class="quadro-lado" aria-label="Onde está cada pessoa">' + lado + '</aside>' : '',
+    fim: encerrados ? '<div class="quadro-grupos quadro-grupos-fim">' + encerrados + '</div>' : ''
+  };
+  /* A ordem do DOM é a ordem de leitura no celular; no desktop o CSS põe cada parte na sua área da grade. */
+  const ordem = gestao ? ['grupos', 'lado', 'fim'] : ['lado', 'grupos', 'fim'];
   return numerosQuadroHTML(d.numeros, foco) +
-    '<div class="quadro-corpo"' + (foco ? ' data-foco="' + esc(foco) + '"' : '') + '>' +
-    (grupos || aviso ? '<div class="quadro-grupos">' + grupos + aviso + '</div>' : '') +
-    (lado ? '<aside class="quadro-lado">' + lado + '</aside>' : '') +
-    (gruposFim ? '<div class="quadro-grupos quadro-grupos-fim">' + gruposFim + '</div>' : '') +
-    '</div>' + linhaDoDiaHTML(iso, d.registros);
+    '<div class="quadro-corpo"' + (foco ? ' data-foco="' + esc(foco) + '"' : '') + '>' + ordem.map((k) => partes[k]).join('') + '</div>' +
+    linhaDoDiaHTML(iso, d.registros);
 }
 
 /* ---- Pedir a agenda: o texto para colar e o aviso interno (3.5) ---- */
@@ -2906,14 +3110,15 @@ function avisarNoApp(u, pessoas) {
 }
 
 /**
- * Tela Hoje (DIRECAO-2 seção 4, ampliada pela DIRECAO-3 seção 3): a leitura do grupo virada app, tela inicial de
- * todos os perfis, agora em três vistas. O Quadro agrupa PESSOAS por lugar e é o padrão da gestão; Por hora e Por
- * pessoa continuam sendo o feed de REGISTROS, em col-760 e sem mudança nenhuma.
- * A faixa "Onde estou" (2.5) abre as três vistas, para todo perfil.
+ * Tela Hoje (DIRECAO-2 seção 4, DIRECAO-3 seção 3 e GRUPO-DEZ-2026 seção 5): a leitura do grupo virada app, tela
+ * inicial de todos os perfis, em três vistas. De cima para baixo: a linha de resumo com o "Onde estou" discreto no
+ * fim; a faixa "Você foi marcado em N serviços", quando há ciente pendente; a faixa "Fechar o dia", a partir das 17h
+ * ou quando sobrou serviço aberto de outro dia; o segmento das vistas; e o dia. O Quadro abre pelos serviços em
+ * andamento e é o padrão da gestão; Por hora e Por pessoa continuam sendo o feed, em col-760.
  * O parâmetro ?ver=quadro|hora|pessoa vence a preferência sem gravá-la, e serve de atalho e de link.
  * A atualização de um em um minuto (3.7) é a que a rota já declara com relogio: true: o relógio de src/app.js
  * re-renderiza só telas marcadas assim, já com guarda de aba escondida, de folha aberta e de campo em edição, e
- * ui.rerender preserva a rolagem. Um segundo setInterval aqui dentro só renderizaria a mesma tela duas vezes.
+ * ui.rerender preserva a rolagem. É ele que faz a faixa "Fechar o dia" aparecer sozinha quando dá 17h.
  * @param {{params:object, query:object, alvo:HTMLElement, usuario:object}} ctx
  */
 export function telaHoje(ctx) {
@@ -2945,21 +3150,21 @@ export function telaHoje(ctx) {
   /* Um estado vazio só, nunca dois empilhados como no Meu dia de antes (4.7). */
   const vazio = ui.estadoVazio({
     icone: 'calendario',
-    titulo: 'Ninguém registrou nada hoje',
-    texto: 'Assim que alguém registrar, aparece aqui na ordem do dia.',
-    acao: dados.pode('criarServico', u) ? { rotulo: 'Registrar', acao: 'registrar' } : null
+    titulo: 'Nenhum serviço agendado para hoje',
+    texto: 'Assim que alguém agendar, aparece aqui na ordem do dia.',
+    acao: dados.pode('criarServico', u) ? { rotulo: 'Agendar', acao: 'registrar' } : null
   });
 
-  /* No quadro as duas faixas da gerência não entram: "Sem aviso" faz o trabalho da faixa de ausências melhor, e
-     duas vezes a mesma informação na mesma tela é ruído (3.5). O vermelho do quadro fica só em "Atrasados". */
+  /* A faixa de quem não registrou saiu do topo do feed junto com a presença (GRUPO-DEZ-2026 1.1 e seção 5, item 5):
+     quem está sem serviço aparece no bloco final do Quadro, sem cobrança em destaque. O conflito de recurso continua. */
   const html = '<div class="' + (ehQuadro ? 'quadro' : 'feed col-760') + '">' +
-    faixaOndeEstouHTML(u, iso) +
-    resumoDoFeedHTML(iso, lista) +
+    '<div class="hoje-topo">' + resumoDoFeedHTML(iso, lista, ehQuadro) + linhaOndeEstouHTML(u, iso) + '</div>' +
+    faixaCienteHTML(u) +
+    faixaFecharODiaHTML(iso, u) +
     segmentoHojeHTML(vista) +
     (ehQuadro
-      ? quadroHTML(iso, u, estado)
-      : (gestao ? faixaAusenciasHTML(semRegistroHoje(iso, lista)) + faixaConflitosHTML(iso, lista, u) : '') +
-        (lista.length ? grupos : vazio)) +
+      ? quadroHTML(iso, u, estado, vazio)
+      : (gestao ? faixaConflitosHTML(iso, lista, u) : '') + (lista.length ? grupos : vazio)) +
     linhaAmanhaHTML(u, rotaServicos('proximos')) +
     '</div>';
 
@@ -2975,6 +3180,12 @@ export function telaHoje(ctx) {
         ui.rerender();
         return;
       }
+      if (acao === 'ciente') { darCiente(id, u); return; }
+      if (acao === 'ciente-ver-todos') { estadoTela.cienteAberto = true; ui.rerender(); return; }
+      if (acao === 'fechar-ver-todos') { estadoTela.fecharAberto = true; ui.rerender(); return; }
+      if (acao === 'fechar-concluir') { aplicarStatusDoFeed(id, 'concluido', u); return; }
+      if (acao === 'fechar-nao') { aplicarStatusDoFeed(id, 'nao_realizado', u); return; }
+      if (acao === 'fechar-amanha') { passarServicoParaAmanha(id, u); return; }
       if (acao === 'onde-marcar') { marcarOndeEstou(pessoa, iso, el.getAttribute('data-valor'), '', u); return; }
       if (acao === 'onde-outro') { abrirCampoOutro(el); return; }
       if (acao === 'onde-salvar-outro') {
@@ -2983,18 +3194,12 @@ export function telaHoje(ctx) {
         marcarOndeEstou(pessoa, iso, 'outro', texto, u);
         return;
       }
-      if (acao === 'onde-trocar') { estadoTela.ondeTrocar = true; ui.rerender(); return; }
+      if (acao === 'onde-trocar') { estadoTela.ondeTrocar = !estadoTela.ondeTrocar; ui.rerender(); return; }
       if (acao === 'onde-outra-pessoa') { abrirMarcarPorOutra(u, iso); return; }
       if (acao === 'pedir-agenda') { copiarPedidoDeAgenda(iso, u, pessoasParaCobrar(iso, u)); return; }
       if (acao === 'avisar-app') { avisarNoApp(u, pessoasParaCobrar(iso, u)); return; }
-      if (acao === 'pedir-pessoa') {
-        const alvoPessoa = dados.usuarioPorId(id);
-        if (alvoPessoa) copiarPedidoDeAgenda(iso, u, [alvoPessoa]);
-        return;
-      }
-      if (acao === 'registrar') { ui.irPara(ui.rotaAgendar() + ui.montarQuery({ data: iso })); return; }
+      if (acao === 'registrar') { ui.irPara(ui.rotaAgendar()); return; }
       if (acao === 'copiar-dia') { copiarDiaParaGrupo(iso, u); return; }
-      if (acao === 'cobrar') { copiarCobrancaParaGrupo(iso, u); return; }
       if (acao === 'feed-status') { abrirStatusSimples(id, u, el); return; }
       if (acao === 'feed-passo') { aplicarStatusDoFeed(id, el.getAttribute('data-valor'), u); return; }
       if (acao === 'reordenar') { alternarReordenar(meusDoDia(iso, u)); ui.rerender(); return; }
@@ -3007,4 +3212,292 @@ export function telaHoje(ctx) {
      (logo depois do login) a rolagem que sobrava da tela anterior escondia a linha de data sob o cabeçalho. */
 
   montarFabNovo(u, iso);
+}
+
+/* ================================================================== */
+/* Carros: o dia de cada carro                                         */
+/* (docs/redesign/GRUPO-DEZ-2026.md, 4.3 e seção 5, item 3)            */
+/* ================================================================== */
+
+/* No grupo o bongô aparece em vários serviços do mesmo dia e a ordem é combinada por texto ("na sequência da entrega
+   de BC"). Esta tela é a resposta para "o bongô está livre amanhã cedo?": um cartão por carro da frota no dia
+   escolhido, com a rota em ordem (regras.rotaDoCarro), quem vai em cada trecho, quem pega carona, o primeiro horário
+   livre e o botão que abre a tela de agendar com o carro e a data já escolhidos.
+   No desktop os carros ficam em colunas lado a lado, sempre abertos. No celular e no tablet são cartões empilhados:
+   o resumo fica à vista e a rota abre no toque. */
+
+/** Vão mínimo, em minutos, para o carro contar como livre: meia hora espremida antes de um serviço não é horário. */
+const VAO_MINIMO_MIN = 60;
+/** Serviço em andamento que já passou da hora de terminar ainda segura o carro por este tempo. */
+const FOLGA_EM_ANDAMENTO_MIN = 30;
+
+/**
+ * Rota da tela Carros num dia. Hoje é o endereço curto, #/carros.
+ * @param {string} [data] ISO @returns {string}
+ */
+export function rotaCarros(data) {
+  return ehISO(data) && data !== util.hojeISO() ? '#/carros/' + data : '#/carros';
+}
+
+/**
+ * Os vãos livres de pelo menos `minimo` minutos dentro das faixas do dia, a partir de `desde`. Função pura, tudo em
+ * minutos desde a meia-noite. Ocupação que começa antes de `desde` e ainda não terminou empurra o começo do vão. O vão
+ * que vai até o fim de uma faixa e continua no começo da faixa seguinte (o almoço no meio, sem nada marcado depois)
+ * sai como um só, porque para quem pergunta "o carro está livre?" ele é um só.
+ * @param {{de:number, ate:number}[]} faixas @param {{de:number, ate:number}[]} ocupados @param {number} desde @param {number} minimo
+ * @returns {{de:number, ate:number}[]} em ordem
+ */
+export function vaosLivres(faixas, ocupados, desde, minimo) {
+  const piso = Math.max(1, Number(minimo) || 0);
+  const ocup = (ocupados || []).filter((o) => o && o.ate > o.de).sort((x, y) => x.de - y.de);
+  const dia = (faixas || []).filter((x) => x && x.ate > x.de).sort((x, y) => x.de - y.de);
+  const brutos = [];
+  dia.forEach((f, indice) => {
+    let cursor = Math.max(f.de, Number(desde) || 0);
+    /* A emenda acontece antes do corte pelo mínimo: meia hora livre depois do almoço ainda estica o vão da manhã. */
+    const por = (de, ate) => {
+      const anterior = brutos[brutos.length - 1];
+      if (anterior && anterior.faixa === indice - 1 && anterior.ateOFim && de === f.de) { anterior.ate = ate; anterior.faixa = indice; anterior.ateOFim = ate === f.ate; return; }
+      brutos.push({ de, ate, faixa: indice, ateOFim: ate === f.ate });
+    };
+    for (const o of ocup) {
+      if (cursor >= f.ate) break;
+      if (o.ate <= cursor) continue;
+      if (o.de >= f.ate) break;
+      if (o.de > cursor) por(cursor, o.de);
+      cursor = Math.max(cursor, o.ate);
+    }
+    if (f.ate > cursor) por(cursor, f.ate);
+  });
+  return brutos.filter((v) => v.ate - v.de >= piso).map((v) => ({ de: v.de, ate: v.ate }));
+}
+
+/**
+ * A frase dos vãos livres, com até dois deles: "Livre o dia todo", "Livre o resto do dia", "Livre agora, até 14:00",
+ * "Livre até 09:00 e a partir das 10:30", "Livre das 10:00 às 14:00", "Livre a partir das 15:00". Sem vão nenhum,
+ * "Sem horário livre neste dia". Função pura, em minutos.
+ * @param {{de:number, ate:number}[]} vaos
+ * @param {{ehHoje:boolean, desde:number, abertura:number, fechamento:number}} ctx `desde` é o agora arredondado, em hoje
+ * @returns {string}
+ */
+export function textoDosVaos(vaos, ctx) {
+  const c = ctx || {};
+  const lista = vaos || [];
+  if (!lista.length) return c.ehHoje ? 'Sem mais horário livre hoje' : 'Sem horário livre neste dia';
+  const hora = (m) => util.minParaHora(m);
+  const piso = Math.max(Number(c.desde) || 0, Number(c.abertura) || 0);
+  /* "Agora" só depois que o expediente abriu: às 7 da manhã o carro está livre até a primeira saída, não "agora". */
+  const emExpediente = !!c.ehHoje && c.desde >= c.abertura;
+  if (lista[0].de <= piso && lista[0].ate >= c.fechamento) return emExpediente && c.desde > c.abertura ? 'Livre o resto do dia' : 'Livre o dia todo';
+  const frase = (v) => {
+    if (v.de <= piso) return (emExpediente ? 'agora, até ' : 'até ') + hora(v.ate);
+    if (v.ate >= c.fechamento) return 'a partir das ' + hora(v.de);
+    return 'das ' + hora(v.de) + ' às ' + hora(v.ate);
+  };
+  return 'Livre ' + lista.slice(0, 2).map(frase).join(' e ');
+}
+
+/**
+ * Quando o carro está livre no dia, em uma frase. As horas de período (manhã, tarde, dia todo) contam como ocupação
+ * inteira: o carro está comprometido naquela faixa, mesmo sem hora exata. Serviço encerrado não segura o carro.
+ * @param {object} v veículo @param {string} iso @param {object[]} trechos regras.rotaDoCarro(v.id, iso)
+ * @returns {{estado:'passado'|'indisponivel'|'fechado'|'cheio'|'livre', texto:string}}
+ */
+function disponibilidadeDoCarro(v, iso, trechos) {
+  const hoje = util.hojeISO();
+  if (iso < hoje) return { estado: 'passado', texto: '' };
+  const indisps = indisponibilidadesNoDia(v.id, iso);
+  if (indisponivelDiaInteiro(v.id, iso)) {
+    return { estado: 'indisponivel', texto: 'Indisponível o dia todo' + (indisps[0] && indisps[0].texto ? ': ' + indisps[0].texto : '') };
+  }
+  /* Carro com horário próprio segue o dele; sem horário próprio, segue a loja (regras.faixasDoVeiculo devolve null). */
+  const proprias = regras.faixasDoVeiculo(v, iso);
+  const faixas = (proprias || regras.faixasDoDia(iso)).map((f) => ({ de: min(f.de), ate: min(f.ate) }));
+  if (!faixas.length) return { estado: 'fechado', texto: proprias ? 'Não sai neste dia' : 'Dia sem expediente' };
+  const ehHoje = iso === hoje;
+  const agora = util.agoraMin();
+  const dur = Number(configViva().duracaoPadraoMin) || 90;
+  const ocupados = [];
+  for (const t of trechos) {
+    const a = t.agendamento;
+    if (!regras.statusAtivo(a.status) || !a.horaInicio) continue;
+    const de = min(a.horaInicio);
+    let ate = a.horaFim ? Math.max(min(a.horaFim), de + 1) : de + dur;
+    if (ehHoje && dados.statusSimples(a.status) === 'em_andamento') ate = Math.max(ate, agora + FOLGA_EM_ANDAMENTO_MIN);
+    ocupados.push({ de, ate });
+  }
+  for (const i of indisps) ocupados.push({ de: min(i.de), ate: i.ate === '23:59' ? 24 * 60 : min(i.ate) });
+  const desde = ehHoje ? util.arredondarMin(agora, 15, 'cima') : 0;
+  const vaos = vaosLivres(faixas, ocupados, desde, VAO_MINIMO_MIN);
+  return {
+    estado: vaos.length ? 'livre' : 'cheio',
+    texto: textoDosVaos(vaos, { ehHoje, desde, abertura: faixas[0].de, fechamento: faixas[faixas.length - 1].ate })
+  };
+}
+
+/** O estado do trecho, quando não é o padrão: "A realizar" não aparece, porque estado padrão não grita. */
+function estadoDoTrechoHTML(a) {
+  const chave = dados.statusSimples(a.status);
+  if (chave === 'agendado') return '';
+  const info = dados.STATUS_SIMPLES[chave];
+  return '<span class="carros-trecho-estado ' + esc(info.classe) + '">' + (chave === 'concluido' ? icone('checkduplo', 12) : '') + esc(info.rotulo) + '</span>';
+}
+
+/** Quem está de carona num trecho: os nomes, e embaixo o serviço que a pessoa vai fazer. */
+function caronaHTML(c) {
+  const a = c.agendamento;
+  const nomes = dados.juntarNomes((c.pessoas || []).map((p) => p.nome)) || c.equipeTexto || 'Equipe a definir';
+  const servico = [quandoDoCartao(a), dados.nomeDoServico(a), dados.nomeDoCliente(a)].filter(Boolean).join(', ');
+  return '<li><button type="button" class="carros-carona" data-acao="abrir" data-id="' + esc(a.id) + '" aria-label="' + esc('Abrir, de carona: ' + nomes + ', ' + servico) + '">' +
+    icone('usuarios', 16) +
+    '<span class="carros-carona-texto"><span class="carros-carona-quem">De carona: ' + esc(nomes) + '</span>' +
+    '<span class="carros-carona-servico">' + esc(servico) + '</span></span></button></li>';
+}
+
+/** Um trecho da rota: a ordem, o quando, o tipo, o cliente com cada local, a equipe com o ciente, e as caronas dele. */
+function trechoCarroHTML(t) {
+  const a = t.agendamento;
+  const nome = dados.nomeDoServico(a);
+  const quando = quandoDoCartao(a);
+  const linhasLocal = dados.paradasDe(a).map((p) => [p.clienteNome, p.localTexto].filter(Boolean).join(' · ')).filter(Boolean);
+  const equipe = equipeDoCartao(a);
+  const info = dados.STATUS_SIMPLES[dados.statusSimples(a.status)];
+  const aria = ['Abrir', t.posicao + 'º do dia', nome, quando, linhasLocal.join(', '), equipe.texto, info.rotulo].filter(Boolean).join(', ');
+  return '<li class="carros-trecho' + (regras.statusFinal(a.status) ? ' carros-trecho-encerrado' : '') + '">' +
+    '<button type="button" class="carros-trecho-corpo" data-acao="abrir" data-id="' + esc(a.id) + '" aria-label="' + esc(aria) + '">' +
+      '<span class="carros-trecho-ordem">' + t.posicao + 'º</span>' +
+      '<span class="carros-trecho-texto">' +
+        '<span class="carros-trecho-quando">' + esc(quando) + estadoDoTrechoHTML(a) + '</span>' +
+        '<span class="carros-trecho-nome">' + esc(nome) + '</span>' +
+        linhasLocal.map((l) => '<span class="carros-trecho-local">' + esc(l) + '</span>').join('') +
+        (equipe.html || '<span class="carros-trecho-local">Sem equipe marcada</span>') +
+      '</span>' +
+    '</button>' +
+    (t.caronas.length ? '<ul class="carros-caronas">' + t.caronas.map(caronaHTML).join('') + '</ul>' : '') +
+    '</li>';
+}
+
+/**
+ * O cartão de um carro no dia: nome, quantos serviços, quando está livre, a rota em ordem e o botão de agendar.
+ * @param {object} v veículo @param {string} iso @param {object} u @param {boolean} desktop no desktop a rota fica sempre aberta
+ * @returns {string}
+ */
+function cartaoCarroHTML(v, iso, u, desktop) {
+  const trechos = regras.rotaDoCarro(v.id, iso);
+  /* Carro sem serviço próprio no dia ainda pode levar gente de carona: essas ficam soltas, fora de trecho. */
+  const soltas = trechos.length ? [] : regras.caronasDoCarro(v.id, iso);
+  const caronas = trechos.reduce((n, t) => n + t.caronas.length, 0) + soltas.length;
+  const disp = disponibilidadeDoCarro(v, iso, trechos);
+  const temRota = trechos.length > 0 || soltas.length > 0;
+  const aberto = desktop || estadoTela.carrosAbertos.includes(v.id);
+  const nome = v.apelido || v.nome || 'Carro';
+  const contagem = [trechos.length ? plural(trechos.length, 'serviço', 'serviços') : 'Sem serviço', caronas ? plural(caronas, 'carona', 'caronas') : ''].filter(Boolean).join(', ');
+  const idRota = 'carros-rota-' + v.id;
+  const digest = !aberto && trechos.length ? '<p class="carros-digest">' + esc(trechos.map((t) => quandoDoCartao(t.agendamento)).join(' · ')) + '</p>' : '';
+  const rota = !temRota ? '' : '<div class="carros-corpo" id="' + esc(idRota) + '"' + (aberto ? '' : ' hidden') + '>' +
+    (trechos.length
+      ? '<ol class="carros-rota">' + trechos.map(trechoCarroHTML).join('') + '</ol>'
+      : '<ul class="carros-caronas carros-caronas-soltas">' + soltas.map(caronaHTML).join('') + '</ul>') +
+    '</div>';
+  const podeAgendar = !!dados.pode('criarServico', u) && disp.estado !== 'passado';
+  const travado = disp.estado === 'indisponivel';
+  const acoes = [];
+  if (podeAgendar) {
+    acoes.push('<button type="button" class="btn btn-secundario btn-pq carros-agendar" data-acao="carros-agendar" data-id="' + esc(v.id) + '"' +
+      (travado ? ' disabled title="' + esc(disp.texto) + '"' : '') + ' aria-label="' + esc('Agendar neste carro: ' + nome) + '">' +
+      icone('mais', 16) + '<span>Agendar neste carro</span></button>');
+  }
+  if (temRota && !desktop) {
+    acoes.push('<button type="button" class="carros-alternar" data-acao="carros-alternar" data-id="' + esc(v.id) + '" aria-expanded="' + (aberto ? 'true' : 'false') +
+      '" aria-controls="' + esc(idRota) + '"><span>' + (aberto ? 'Fechar a rota' : 'Ver a rota') + '</span>' + icone(aberto ? 'cima' : 'baixo', 16) + '</button>');
+  }
+  return '<article class="carros-carro" data-carro="' + esc(v.id) + '" data-estado="' + esc(disp.estado) + '" aria-label="' + esc(nome + ', ' + contagem + (disp.texto ? ', ' + disp.texto : '')) + '">' +
+    '<header class="carros-cab">' +
+      '<span class="inicial inicial-g ' + esc(classeCarro(v)) + '" aria-hidden="true">' + esc(inicialCarro(v)) + '</span>' +
+      '<div class="carros-cab-texto"><h2 class="carros-nome">' + esc(nome) + '</h2>' +
+      '<p class="carros-contagem">' + esc(contagem) + '</p></div>' +
+    '</header>' +
+    (disp.texto ? '<p class="carros-livre">' + icone(disp.estado === 'livre' ? 'check' : 'relogio', 16) + '<span>' + esc(disp.texto) + '</span></p>' : '') +
+    digest + rota +
+    (acoes.length ? '<div class="carros-acoes">' + acoes.join('') + '</div>' : '') +
+    '</article>';
+}
+
+/** A navegação de datas da tela Carros: Hoje e Amanhã em destaque, e ao lado o dia escolhido com as setas. */
+function navCarrosHTML(data) {
+  const hoje = util.hojeISO();
+  const atalho = (iso, rotulo) => '<button type="button" class="carros-dia" data-acao="carros-ir" data-valor="' + esc(iso) +
+    '" aria-pressed="' + (data === iso ? 'true' : 'false') + '">' + esc(rotulo) + '</button>';
+  const rotulo = util.fmtDataMedia(data);
+  return '<div class="carros-nav">' +
+    '<div class="carros-dias" role="group" aria-label="Dia">' + atalho(hoje, 'Hoje') + atalho(util.addDias(hoje, 1), 'Amanhã') + '</div>' +
+    '<div class="carros-nav-data">' +
+      '<button type="button" class="btn-icone" data-acao="carros-anterior" aria-label="Dia anterior">' + icone('voltar', 20) + '</button>' +
+      '<button type="button" class="carros-nav-rotulo" data-acao="carros-data" aria-label="' + esc(rotulo + '. Ir para uma data') + '" title="Ir para uma data">' + esc(rotulo) + '</button>' +
+      '<button type="button" class="btn-icone" data-acao="carros-seguinte" aria-label="Dia seguinte">' + icone('direita', 20) + '</button>' +
+    '</div></div>';
+}
+
+/**
+ * Tela Carros (#/carros e #/carros/:data): o dia de cada carro da frota.
+ * @param {{params:{data?:string}, query:object, alvo:HTMLElement, usuario:object}} ctx
+ */
+export function telaCarros(ctx) {
+  const u = usuarioDe(ctx);
+  const alvo = ctx.alvo;
+  if (!u) { ui.irPara('#/entrar', { substituir: true }); return; }
+  const pedido = ctx.params && ctx.params.data;
+  if (pedido != null && (!ehISO(pedido) || pedido === util.hojeISO())) { ui.irPara('#/carros', { substituir: true }); return; }
+  const data = pedido || util.hojeISO();
+  const desktop = ehDesktop();
+  const nav = navCarrosHTML(data);
+
+  const cab = ui.montarCabecalho({
+    titulo: 'Carros',
+    acoesSecundarias: desktop ? nav : '',
+    extra: desktop ? '' : '<div class="cab-linha">' + nav + '</div>'
+  });
+  if (cab) {
+    ui.delegar(cab, '[data-acao]', 'click', (acao, el) => {
+      if (acao === 'carros-ir') { ui.irPara(rotaCarros(el.getAttribute('data-valor'))); return; }
+      if (acao === 'carros-anterior') { ui.irPara(rotaCarros(util.addDias(data, -1))); return; }
+      if (acao === 'carros-seguinte') { ui.irPara(rotaCarros(util.addDias(data, 1))); return; }
+      if (acao === 'carros-data') ui.seletorMes(data, (iso) => ui.irPara(rotaCarros(iso)));
+    });
+  }
+
+  const frota = dados.veiculosAtivos();
+  const comRota = frota.filter((v) => regras.rotaDoCarro(v.id, data).length > 0).length;
+  const semRota = frota.length - comRota;
+  const contagem = !frota.length
+    ? 'nenhum carro cadastrado'
+    : (comRota ? '<strong>' + comRota + '</strong> ' + (comRota === 1 ? 'carro com serviço' : 'carros com serviço') : 'nenhum carro com serviço') +
+      (comRota && semRota ? ', ' + semRota + ' sem serviço' : '');
+  const resumo = '<p class="dia-resumo carros-resumo"><strong class="dia-resumo-data">' + esc(maiusculaInicial(util.fmtDataExtensa(data))) + '</strong> · ' + contagem + '</p>';
+  const corpo = frota.length
+    ? '<div class="carros-lista" data-carros="' + frota.length + '">' + frota.map((v) => cartaoCarroHTML(v, data, u, desktop)).join('') + '</div>'
+    : ui.estadoVazio({ icone: 'carro', titulo: 'Nenhum carro ativo', texto: 'Os carros da frota são cadastrados em Recursos.' });
+
+  ui.renderizar(alvo, '<div class="carros">' + resumo + corpo + '</div>', (raiz) => {
+    ui.delegar(raiz, '[data-acao]', 'click', (acao, el) => {
+      if (acao.startsWith('ui:')) return;
+      const id = el.getAttribute('data-id');
+      if (acao === 'carros-alternar') {
+        const abertos = estadoTela.carrosAbertos;
+        estadoTela.carrosAbertos = abertos.includes(id) ? abertos.filter((x) => x !== id) : abertos.concat(id);
+        ui.rerender();
+        return;
+      }
+      if (acao === 'carros-agendar') { ui.irPara(ui.rotaAgendar() + ui.montarQuery({ data, veiculo: id })); return; }
+      agendamento.executarAcao(acao, id, {});
+    });
+    /* Deslizar troca o dia só onde os cartões estão empilhados; no desktop as colunas rolam para o lado. */
+    if (!desktop) {
+      ui.gestoDeslizar(raiz, {
+        aoEsquerda: () => ui.irPara(rotaCarros(util.addDias(data, 1))),
+        aoDireita: () => ui.irPara(rotaCarros(util.addDias(data, -1)))
+      });
+    }
+  });
+  ui.esconderFab();
 }

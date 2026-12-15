@@ -41,8 +41,11 @@ const { esc, plural, unicos, difere, classeCarro } = util;
 const { repo } = dados;
 const { abrirJanela } = ui;
 
-const CAMPOS_SERVICO = ['tipoId', 'tipoLivre', 'setorId', 'data', 'horaInicio', 'horaFim', 'periodo', 'horaAproximada', 'clienteId', 'clienteNome',
-  'endereco', 'enderecoAConfirmar', 'localTexto', 'responsaveis', 'responsavelTexto', 'equipeId', 'veiculoId', 'veiculoTexto', 'semCarroConfirmado', 'obs'];
+/* `quando`, `paradas` e `carona` entraram no esquema 6 (GRUPO-DEZ-2026, seção 5). `depoisDeId` e `ordemRota` não estão
+   aqui de propósito: a sequência na rota é gravada por regras.inserirNaSequencia, que reordena a rota inteira. */
+const CAMPOS_SERVICO = ['tipoId', 'tipoLivre', 'setorId', 'data', 'horaInicio', 'horaFim', 'quando', 'periodo', 'horaAproximada', 'clienteId', 'clienteNome',
+  'endereco', 'enderecoAConfirmar', 'localTexto', 'paradas', 'responsaveis', 'responsavelTexto', 'equipeId', 'veiculoId', 'veiculoTexto', 'carona',
+  'semCarroConfirmado', 'obs'];
 const CAMPOS_HORARIO = ['data', 'horaInicio', 'horaFim'];
 const CAMPOS_RECURSOS = ['responsaveis', 'equipeId', 'veiculoId'];
 const ATRASOS_RAPIDOS = [15, 30, 45];
@@ -62,8 +65,15 @@ const equipeDe = (a) => (a && a.equipeId ? dados.equipePorId(a.equipeId) : null)
    Toda tela deste arquivo passa por estas duas funções, nunca por tipoPorId(a.tipoId).nome. */
 const nomeTipo = (a) => dados.nomeDoServico(a);
 const nomeCliente = (a) => dados.nomeDoCliente(a);
-/** Hora ou período, como a interface mostra: "14:00" em hora exata, "Tarde" no registro aproximado. */
-const rotuloQuando = (a) => dados.rotuloPeriodo(a) || a.horaInicio || '';
+/** O quando como a interface mostra (dados.rotuloQuando): "14:00", "Tarde", "Primeiro horário", "Depois das 17:30". */
+const rotuloQuando = (a) => dados.rotuloQuando(a) || dados.rotuloPeriodo(a) || a.horaInicio || '';
+/** O mesmo, na medida da coluna de hora do cartão: "Após 17:30" e "1º horário". */
+function rotuloQuandoCurto(a) {
+  const q = dados.quandoDe(a);
+  if (q === 'depois_das' && a.horaInicio) return 'Após ' + a.horaInicio;
+  if (q === 'primeiro_horario') return '1º horário';
+  return rotuloQuando(a);
+}
 /** Mapa status interno para chave simples, no formato que src/whatsapp.js espera em ctx.statusSimples. */
 function mapaStatusSimples() {
   const mapa = {};
@@ -166,14 +176,14 @@ function telaErro(alvo, titulo, texto) {
 /* ================================================================== */
 
 /**
- * Registra #/registrar (a única porta de criação, DIRECAO-2 3), #/agendar e #/agendar/:tipo (redirecionamento
+ * Registra #/registrar (a tela Agendar serviço, a única porta de criação), #/agendar e #/agendar/:tipo (redirecionamento
  * permanente para ela, 3.6), mais #/servico/novo (modo avançado), #/servico/:id (camada), #/servico/:id/editar
  * (camada) e #/servico/:id/reagendar (camada). Quem chama: app.iniciar.
  */
 export function registrarTelasServico() {
-  ui.registrarRota('#/registrar', { render: telaRegistrar, titulo: 'Registrar', requer: ['criarServico'] });
-  ui.registrarRota('#/agendar', { render: redirecionarParaRegistrar, titulo: 'Registrar', requer: ['criarServico'] });
-  ui.registrarRota('#/agendar/:tipo', { render: redirecionarParaRegistrar, titulo: 'Registrar', requer: ['criarServico'] });
+  ui.registrarRota('#/registrar', { render: telaRegistrar, titulo: 'Agendar serviço', requer: ['criarServico'] });
+  ui.registrarRota('#/agendar', { render: redirecionarParaRegistrar, titulo: 'Agendar serviço', requer: ['criarServico'] });
+  ui.registrarRota('#/agendar/:tipo', { render: redirecionarParaRegistrar, titulo: 'Agendar serviço', requer: ['criarServico'] });
   ui.registrarRota('#/servico/novo', { render: telaFormulario, titulo: 'Novo serviço', camada: true, requer: ['criarServico'] });
   ui.registrarRota('#/servico/:id', { render: telaDetalhe, titulo: 'Serviço', camada: true });
   ui.registrarRota('#/servico/:id/editar', { render: telaFormulario, titulo: 'Editar serviço', camada: true, requer: ['editarServico'] });
@@ -198,13 +208,15 @@ const ICONES_ACAO = {
   avisarAtraso: 'relogio', trocarCarro: 'caminhao', cancelar: 'ban', concluir: 'checkduplo', editar: 'editar'
 };
 
+/* O chip de status fala os rótulos do grupo (A realizar, Em andamento, Concluído, Não realizado), como a tela Hoje e a
+   lista de serviços; o passo interno ("Confirmado", "A caminho") fica na linha Status da ficha, como subtexto. */
 function chipAtraso(a) {
   const atraso = regras.atrasoDe(a);
   if (atraso) return ui.chipStatus(a.status, { atraso });
   if (a.atrasoAvisado && regras.statusAtivo(a.status) && a.data === util.hojeISO()) {
     return '<span class="chip cor-alerta">' + icone('relogio', 16) + '<span>Atraso avisado ' + util.fmtDuracao(a.atrasoAvisado.minutos) + '</span></span>';
   }
-  return ui.chipStatus(a.status);
+  return ui.chipStatus(a.status, { simples: true });
 }
 
 /* Desde a v4 o cartão diz quem vai pelo mesmo texto do detalhe (DIRECAO-3 4.2), com o " e " antes do
@@ -220,8 +232,7 @@ function ariaCartao(a, veiculo, extras = {}) {
   const partes = [tituloServico(a), util.fmtDataMedia(a.data),
     a.horaAproximada ? rotuloQuando(a).toLowerCase() : util.fmtIntervalo(a.horaInicio, a.horaFim)];
   if (veiculo) partes.push(veiculo.apelido || veiculo.nome);
-  const s = dados.STATUS[a.status];
-  partes.push(s ? s.rotulo.toLowerCase() : a.status);
+  partes.push(dados.rotuloSimples(a.status).toLowerCase());
   if (extras.checklist) partes.push('checklist ' + extras.checklist.feitos + ' de ' + extras.checklist.total);
   if (extras.pendente) partes.push('pendente de envio');
   return partes.join(', ');
@@ -289,7 +300,7 @@ export function cartaoServico(a, opcoes = { variante: 'lista' }) {
     ? '<span class="parada-num ' + (veiculo ? classeCarro(veiculo) : '') + '" aria-hidden="true">' + Number(op.numero) + '</span>' : '';
   /* Registro por período mostra o período em cima e a faixa de horas embaixo: o dado guarda 13:30 às 18:30,
      a interface diz "Tarde" (DIRECAO-2 2.2). */
-  const hora = '<div class="cartao-servico-hora">' + numero + '<strong>' + esc(a.horaAproximada ? rotuloQuando(a) : a.horaInicio) + '</strong>' +
+  const hora = '<div class="cartao-servico-hora">' + numero + '<strong>' + esc(a.horaAproximada ? rotuloQuandoCurto(a) : a.horaInicio) + '</strong>' +
     '<span class="cartao-servico-hora-fim">' + esc(a.horaAproximada ? a.horaInicio : a.horaFim) + '</span></div>';
   const local = dados.localDe(a);
   const endereco = local
@@ -400,8 +411,8 @@ function chipsDetalhe(a) {
   const partes = [chipAtraso(a)];
   if (regras.atrasoDe(a) && a.atrasoAvisado) partes.push('<span class="chip cor-alerta">' + icone('relogio', 16) + '<span>Atraso avisado ' + util.fmtDuracao(a.atrasoAvisado.minutos) + '</span></span>');
   if (dados.pendenteSync('agendamentos', a.id)) partes.push('<span class="chip"><span class="ponto-sync" aria-hidden="true"></span><span>Pendente de envio</span></span>');
-  partes.push(ui.chipSetor(a.setorId));
-  partes.push(ui.chipCarro(veiculoDe(a)));
+  /* O carro saiu daqui: ele é a linha Veículo da ficha, com a posição na rota. Serviço sem setor não ganha chip vazio. */
+  if (a.setorId) partes.push(ui.chipSetor(a.setorId));
   return '<div class="detalhe-chips">' + partes.filter(Boolean).join('') + '</div>';
 }
 
@@ -448,83 +459,268 @@ function faixaDetalhe(a, u, acoes) {
   return html + '</section>';
 }
 
-/**
- * Linha do "quando" no detalhe (DIRECAO-2 2.2 e critério 2 do lote 2): o registro por período mostra o período
- * em 16 px e, em texto menor, a faixa de horas que ficou gravada. Hora exata não repete nada.
- */
-function linhaQuandoHTML(a) {
-  if (!a.horaAproximada) return '';
-  return '<div class="registrar-quando-detalhe">' +
-    '<span class="registrar-quando-rotulo">' + esc(rotuloQuando(a)) + '</span>' +
-    '<span class="registrar-quando-horas">das ' + esc(a.horaInicio || '') + ' às ' + esc(a.horaFim || '') + '</span></div>';
+/* ---- A ficha do serviço, com os campos na ordem do modelo do grupo (GRUPO-DEZ-2026, seção 5, item 1) ---- */
+
+/** "do Bongô", "da 02", "da Strada": a mesma regra de gênero de "carona na 02". */
+const doCarro = (nome) => (/^\d/.test(String(nome || '')) || /a$/i.test(String(nome || '')) ? 'da ' : 'do ') + nome;
+
+function linhaFichaHTML(rotulo, valor) {
+  return '<div class="registrar-ficha-linha"><dt class="registrar-ficha-rotulo">' + esc(rotulo) + '</dt>' +
+    '<dd class="registrar-ficha-valor">' + valor + '</dd></div>';
+}
+
+const fichaForte = (texto) => '<span class="registrar-ficha-forte">' + esc(texto) + '</span>';
+const fichaSub = (texto) => '<span class="registrar-ficha-sub">' + esc(texto) + '</span>';
+const fichaVazio = (texto) => '<span class="registrar-ficha-vazio">' + esc(texto) + '</span>';
+
+/** Data: o dia por extenso, o quando com as horas que ficaram gravadas e, para quem pode corrigir, "Trocar a data" a um toque. */
+function dataFichaHTML(a, podeEditar) {
+  const trocar = podeEditar
+    ? '<button type="button" class="btn btn-secundario btn-pq registrar-ficha-acao" data-acao="trocarData" data-id="' + esc(a.id) + '">' +
+      icone('calendario', 16) + '<span>Trocar a data</span></button>'
+    : '';
+  return fichaForte(maiusculaInicial(util.fmtDataExtensa(a.data))) + fichaSub(maiusculaInicial(textoDoQuando(a))) + trocar;
+}
+
+function clienteFichaHTML(a) {
+  const cadastrado = clienteDe(a);
+  const nome = cadastrado ? cadastrado.nome : (a.clienteId ? 'Cliente removido' : nomeCliente(a));
+  if (!nome) return fichaVazio('Sem cliente');
+  return fichaForte(nome) + (cadastrado && cadastrado.telefone ? fichaSub(util.telFmt(cadastrado.telefone)) : '');
+}
+
+/** Local: o principal (com o toque que copia, quando é endereço do cadastro) e, em lista numerada, as outras paradas. */
+function localFichaHTML(a) {
+  const extras = dados.paradasDe(a).filter((p) => !p.principal);
+  let principal;
+  if (a.endereco && !a.enderecoAConfirmar && util.enderecoTexto(a.endereco)) {
+    principal = '<button type="button" class="detalhe-endereco" data-acao="copiar-endereco" data-id="' + esc(a.id) + '" title="Tocar para copiar">' +
+      esc(util.enderecoTexto(a.endereco)) + (a.endereco.referencia ? '<span class="mudo"> (' + esc(a.endereco.referencia) + ')</span>' : '') + '</button>';
+  } else if (String(a.localTexto || '').trim()) {
+    principal = fichaForte(String(a.localTexto).trim());
+  } else if (a.clienteId && (a.enderecoAConfirmar || !a.endereco) && ehDespacho(a.origem)) {
+    principal = '<span class="detalhe-endereco" data-pendente>' + icone('mapa', 16) + ' Endereço a confirmar com o cliente</span>';
+  } else {
+    principal = extras.length ? '' : fichaVazio('Sem local');
+  }
+  if (!extras.length) return principal;
+  const itens = (principal ? ['<li>' + principal + '</li>'] : []).concat(extras.map((p) =>
+    '<li>' + (p.localTexto ? fichaForte(p.localTexto) : '') + (p.clienteNome ? fichaSub('Cliente ' + p.clienteNome) : '') + '</li>'));
+  return '<ol class="registrar-ficha-paradas">' + itens.join('') + '</ol>';
+}
+
+/** A posição na rota do carro no dia, com o serviço de antes e o de depois a um toque. */
+function rotaFichaHTML(a) {
+  const pos = regras.posicaoNaRota(a);
+  if (!pos) return '';
+  const carro = doCarro(nomeDoVeiculo(dados.veiculoPorId(pos.veiculoId)) || 'carro');
+  const vizinho = (rotulo, id) => {
+    const x = id ? servico(id) : null;
+    if (!x) return '';
+    return '<button type="button" class="registrar-ficha-vizinho" data-acao="abrir" data-id="' + esc(x.id) + '">' +
+      '<span class="registrar-ficha-vizinho-rotulo">' + esc(rotulo) + '</span>' +
+      '<span class="registrar-ficha-vizinho-texto">' + esc([tituloServico(x), dados.rotuloQuando(x)].filter(Boolean).join(', ')) + '</span>' + icone('direita', 16) + '</button>';
+  };
+  if (pos.carona) {
+    const trecho = regras.rotaDoCarro(pos.veiculoId, a.data)[pos.posicao - 1];
+    return fichaSub('Embarca no serviço ' + pos.posicao + ' de ' + pos.total + ' ' + carro) +
+      '<div class="registrar-ficha-vizinhos">' + vizinho('Vai junto em', trecho ? trecho.agendamento.id : null) + '</div>';
+  }
+  const texto = pos.total > 1 ? pos.posicao + ' de ' + pos.total + ' na rota ' + carro : 'Único serviço ' + carro + ' neste dia';
+  const vizinhos = vizinho('Antes', pos.anteriorId) + vizinho('Depois', pos.proximoId);
+  return '<span class="registrar-ficha-sub registrar-ficha-rota">' + esc(texto) + '</span>' +
+    (vizinhos ? '<div class="registrar-ficha-vizinhos">' + vizinhos + '</div>' : '');
+}
+
+function veiculoFichaHTML(a) {
+  const veiculo = veiculoDe(a);
+  const tipo = tipoDe(a);
+  let principal;
+  if (a.carona && a.carona.veiculoId) principal = fichaForte(maiusculaInicial(dados.textoDaCarona(a))) + fichaSub('Vai de passageiro, sem reservar o carro');
+  else if (veiculo) principal = '<span class="registrar-ficha-chips">' + ui.chipCarro(veiculo) + '</span>' + (veiculo.placa ? fichaSub(veiculo.placa) : '');
+  else if (String(a.veiculoTexto || '').trim()) principal = fichaForte(String(a.veiculoTexto).trim());
+  else if (tipo && tipo.precisaVeiculo === 'sim' && !a.semCarroConfirmado) principal = '<span class="registrar-ficha-chips">' + ui.chip('Precisa de carro', 'cor-alerta', 'caminhao') + '</span>';
+  else principal = fichaVazio('Sem carro');
+  return principal + rotaFichaHTML(a);
 }
 
 /**
- * Cartão do cliente. Com cliente cadastrado é o de sempre, com telefone, endereço e os quatro contatos.
- * No registro do colaborador (DIRECAO-2 2.2), cliente e local são texto livre e podem estar vazios: aí o cartão
- * encolhe para o que existe, e some de vez quando não existe nada.
+ * Equipe: quem vai, com o ciente de cada pessoa (o que substitui o joinha do grupo e fica registrado). Quem agendou e
+ * também vai não precisa dar ciente. Serviço encerrado mostra só quem deu.
  */
-function cartaoClienteHTML(a) {
-  const cadastrado = clienteDe(a);
-  if (!cadastrado) return cartaoClienteLivreHTML(a);
-  const c = cadastrado;
+function equipeFichaHTML(a, u) {
+  const aberto = regras.statusAtivo(a.status);
+  const pessoas = dados.cientesDe(a);
+  const chips = pessoas.map((p) => {
+    const pessoa = dados.usuarioPorId(p.usuarioId);
+    const estado = p.dispensa ? 'agendou' : p.ciente ? 'ciente' : 'aguardando';
+    const dica = p.dispensa ? 'Foi quem agendou' : p.ciente ? 'Ciente' + (p.quando ? ' em ' + util.fmtDataHora(p.quando) : '') : 'Ainda não deu ciente';
+    const rotulo = estado === 'aguardando' && !aberto ? '' : estado;
+    return '<span class="chip registrar-ciente-chip" data-ciente="' + estado + '" title="' + esc(dica) + '">' +
+      (pessoa ? ui.avatar(pessoa, { tamanho: 'pq' }) : '') + '<span class="registrar-ciente-nome">' + esc(p.nome) + '</span>' +
+      (rotulo ? '<span class="registrar-ciente-estado">' + (estado === 'ciente' ? icone('check', 14) : '') + '<span>' + esc(rotulo) + '</span></span>' : '') + '</span>';
+  });
+  const equipe = equipeDe(a);
+  if (equipe) chips.push(ui.chip(equipe.apelido || equipe.nome, '', 'usuarios'));
+  for (const t of pedacosSemCadastro(a.responsavelTexto)) chips.push(ui.chip(t + ' (não cadastrado)', '', 'usuario'));
+  if (!chips.length) return fichaVazio('Ninguém marcado');
+  const precisam = pessoas.filter((p) => !p.dispensa);
+  const deram = precisam.filter((p) => p.ciente).length;
+  let resumo = '';
+  if (precisam.length && aberto) {
+    resumo = deram === precisam.length
+      ? (precisam.length > 1 ? 'Todos deram ciente' : 'Deu ciente')
+      : deram + ' de ' + precisam.length + (deram === 1 ? ' deu ciente' : ' deram ciente');
+  }
+  const podeReavisar = aberto && deram < precisam.length && a.data >= util.hojeISO() && !!u &&
+    (a.criadoPor === u.id || !!dados.pode('alocarRecursos', u));
+  const reavisar = podeReavisar
+    ? '<button type="button" class="registrar-mais-link" data-acao="reavisar" data-id="' + esc(a.id) + '">' + icone('sino', 16) + '<span>Avisar de novo quem falta</span></button>'
+    : '';
+  return '<span class="registrar-ficha-chips">' + chips.join('') + '</span>' + (resumo ? fichaSub(resumo) : '') + reavisar;
+}
+
+function statusFichaHTML(a) {
+  const simples = dados.rotuloSimples(a.status);
+  const interno = (dados.STATUS[a.status] || {}).rotulo || '';
+  return fichaForte(simples) + (interno && interno !== simples ? fichaSub(interno) : '');
+}
+
+/** A ficha: Data, Cliente, Tipo de serviço, Local, Veículo, Equipe e Status, como a mensagem do grupo lida de cima para baixo. */
+function fichaHTML(a, u, podeEditar) {
+  const editar = podeEditar
+    ? '<button type="button" class="btn btn-secundario btn-pq" data-acao="editar" data-id="' + esc(a.id) + '">' + icone('editar', 16) + '<span>Editar</span></button>'
+    : '';
+  const linhas = [
+    linhaFichaHTML(ponte.ROTULOS.data, dataFichaHTML(a, podeEditar)),
+    linhaFichaHTML(ponte.ROTULOS.cliente, clienteFichaHTML(a)),
+    linhaFichaHTML(ponte.ROTULOS.tipo, fichaForte(nomeTipo(a))),
+    linhaFichaHTML(ponte.ROTULOS.local, localFichaHTML(a)),
+    linhaFichaHTML(ponte.ROTULOS.veiculo, veiculoFichaHTML(a)),
+    linhaFichaHTML(ponte.ROTULOS.equipe, equipeFichaHTML(a, u)),
+    linhaFichaHTML(ponte.ROTULOS.status, statusFichaHTML(a))
+  ];
+  if (String(a.obs || '').trim()) linhas.push(linhaFichaHTML('Observação', '<span class="registrar-ficha-obs">' + esc(a.obs) + '</span>'));
+  return '<section class="secao registrar-ficha-secao"><div class="secao-cab"><div class="secao-titulo">Agendamento de serviço</div>' + editar + '</div>' +
+    '<dl class="registrar-ficha">' + linhas.join('') + '</dl></section>';
+}
+
+/**
+ * A faixa do "Ciente", no topo do detalhe de quem foi marcado e ainda não confirmou. É o toque que substitui o joinha
+ * do grupo, e fica registrado com a hora (regras.marcarCiente).
+ */
+function faixaCienteHTML(a, u) {
+  if (!u || !regras.statusAtivo(a.status) || a.data < util.hojeISO()) return '';
+  const eu = dados.cientesDe(a).find((p) => p.usuarioId === u.id);
+  if (!eu || eu.ciente) return '';
+  const autor = a.criadoPor ? nomeCurto(a.criadoPor) : '';
+  return '<section class="registrar-ciente" aria-label="Dar ciente">' +
+    '<div class="registrar-ciente-texto"><strong>' + esc(autor ? autor + ' marcou você neste serviço' : 'Você foi marcado neste serviço') + '</strong>' +
+    '<span>Toque em Ciente para avisar que viu.</span></div>' +
+    '<button type="button" class="btn btn-primario registrar-ciente-botao" data-acao="ciente" data-id="' + esc(a.id) + '">' + icone('check', 18) + '<span>Ciente</span></button></section>';
+}
+
+/** Os contatos do cliente cadastrado: rota, ligar, WhatsApp, compartilhar e a mensagem pronta (DIRECAO 4.9). */
+function contatoClienteHTML(a) {
+  const c = clienteDe(a);
+  if (!c) return '';
   const semEndereco = a.enderecoAConfirmar || !a.endereco;
-  const endereco = semEndereco
-    ? '<div class="detalhe-endereco" data-pendente>' + icone('mapa', 16) + ' Endereço a confirmar com o cliente</div>'
-    : '<button type="button" class="detalhe-endereco" data-acao="copiar-endereco" data-id="' + esc(a.id) + '" title="Tocar para copiar">' + esc(util.enderecoTexto(a.endereco)) +
-      (a.endereco.referencia ? '<span class="mudo"> (' + esc(a.endereco.referencia) + ')</span>' : '') + '</button>';
   const botao = (acao, ic, rotulo, desativado, titulo) =>
     '<button type="button" class="btn" data-acao="' + acao + '" data-id="' + esc(a.id) + '"' + (desativado ? ' disabled title="' + esc(titulo || '') + '" aria-disabled="true"' : '') + '>' + icone(ic, 22) + '<span>' + rotulo + '</span></button>';
-  return '<div class="cartao detalhe-cliente">' +
-    '<div class="detalhe-cliente-nome">' + esc(c.nome) + '</div>' +
-    (c.telefone ? '<div class="detalhe-cliente-tel">' + esc(util.telFmt(c.telefone)) + '</div>' : '') +
-    endereco +
-    (a.obs ? '<div class="detalhe-obs">' + esc(a.obs) + '</div>' : '') +
+  return '<section class="secao"><div class="secao-titulo">Contato do cliente</div>' +
     '<div class="grid-contato">' +
     botao('rota', 'mapa', 'Rota', semEndereco, 'Endereço a confirmar') +
     botao('ligar', 'telefone', 'Ligar', !c.telefone, 'Sem telefone') +
     botao('whatsapp', 'whatsapp', 'WhatsApp', !c.telefone, 'Sem telefone') +
     botao('compartilhar', 'compartilhar', 'Compartilhar') +
     '</div>' +
-    /* Mensagem pronta ao cliente (DIRECAO 4.9): confirmação, lembrete de véspera e as outras. */
     (c.telefone ? '<button type="button" class="agendar-link" data-acao="mensagens" data-id="' + esc(a.id) + '">' +
       icone('nota', 18) + '<span>Mensagem pronta ao cliente</span></button>' : '') +
-    '</div>';
+    '</section>';
 }
 
-/** Cartão do registro sem cliente cadastrado: nome solto, local solto e observação, sem botões de contato. */
-function cartaoClienteLivreHTML(a) {
-  const nome = a.clienteId ? 'Cliente removido' : dados.nomeDoCliente(a);
-  const local = String(a.localTexto || '').trim();
-  if (!nome && !local && !a.obs) return '';
-  return '<div class="cartao detalhe-cliente">' +
-    (nome ? '<div class="detalhe-cliente-nome">' + esc(nome) + '</div>' : '') +
-    (local ? '<div class="detalhe-endereco" data-livre>' + icone('mapa', 16) + ' ' + esc(local) + '</div>' : '') +
-    (a.obs ? '<div class="detalhe-obs">' + esc(a.obs) + '</div>' : '') +
-    '</div>';
+/**
+ * O "Ciente" de quem foi marcado (GRUPO-DEZ-2026 4.4). Registra, tira o aviso da frente e deixa desfazer por 5 s.
+ * @param {string} id @returns {{ok:boolean, erro?:string, agendamento:object|null, jaEstava:boolean}}
+ */
+export function darCiente(id) {
+  const r = regras.marcarCiente(id);
+  if (!r.ok) { ui.toast(r.erro || 'Não consegui registrar o ciente', 'erro'); return r; }
+  if (r.jaEstava) { ui.toast('Você já tinha dado ciente', 'info'); return r; }
+  ui.toastDesfazer('Ciente registrado', { ms: 5000, aoDesfazer: () => { regras.desfazerCiente(id); ui.rerender(); } });
+  ui.rerender();
+  return r;
 }
 
-function quemVaiHTML(a, acoes) {
-  const equipe = equipeDe(a);
-  const veiculo = veiculoDe(a);
-  const tipo = tipoDe(a);
-  const chips = [];
-  for (const id of pessoasDe(a)) {
-    const u = dados.usuarioPorId(id);
-    if (!u) continue;
-    chips.push('<span class="chip">' + ui.avatar(u, { tamanho: 'pq' }) + '<span>' + esc(nomeCurtoDe(u.nome)) + '</span></span>');
-  }
-  const semCadastro = String(a.responsavelTexto || '').trim();
-  if (semCadastro) chips.push(ui.chip(semCadastro + ' (não cadastrado)', '', 'usuario'));
-  if (equipe) chips.push(ui.chip(equipe.nome || equipe.apelido, '', 'usuarios'));
-  if (veiculo) {
-    chips.push('<span class="chip chip-carro ' + classeCarro(veiculo) + '"><span class="inicial">' + esc(String(veiculo.inicial || '?').toUpperCase()) + '</span><span>' + esc(veiculo.apelido || veiculo.nome) + (veiculo.placa ? ', ' + esc(veiculo.placa) : '') + '</span></span>');
-  } else {
-    const precisa = tipo && tipo.precisaVeiculo === 'sim';
-    chips.push(ui.chip(precisa && !a.semCarroConfirmado ? 'Precisa de carro' : 'Sem carro', precisa && !a.semCarroConfirmado ? 'cor-alerta' : '', 'caminhao'));
-  }
-  const trocar = acoes.trocarCarro ? '<button type="button" class="btn btn-secundario btn-pq" data-acao="editar" data-id="' + esc(a.id) + '">Trocar</button>' : '';
-  return '<section class="secao"><div class="secao-titulo">Quem vai</div><div class="detalhe-quem">' + chips.join('') + trocar + '</div></section>';
+/** Reenvia o aviso de equipe para quem ainda não deu ciente (quem agendou ou quem aloca recursos). @param {string} id */
+function reavisarEquipe(id) {
+  const n = regras.notificarEquipe(id, { forcar: true });
+  const quantos = n && Array.isArray(n.para) ? n.para.length : 0;
+  ui.toast(quantos ? 'Aviso reenviado para ' + plural(quantos, 'pessoa', 'pessoas') : 'Ninguém para avisar agora', quantos ? 'ok' : 'info');
+}
+
+/** As horas de um serviço num dia novo, mantendo o quando: faixa do dia para manhã, tarde, dia todo e primeiro horário; a mesma hora para hora marcada e "depois das". */
+function horasNoDia(a, iso) {
+  const gravado = dados.quandoDe(a);
+  const quando = gravado === 'agora' ? 'hora' : gravado;
+  const duracao = Math.max(5, min(a.horaFim || '00:00') - min(a.horaInicio || '00:00'));
+  const horas = regras.horasDoQuando(iso, quando, a.horaInicio, a.setorId, { duracaoMin: duracao });
+  return horas
+    ? { data: iso, quando: horas.quando, horaInicio: horas.horaInicio, horaFim: horas.horaFim }
+    : { data: iso, quando, horaInicio: a.horaInicio, horaFim: a.horaFim };
+}
+
+/**
+ * "Trocar a data": a correção que no grupo era apagar a mensagem e postar de novo (GRUPO-DEZ-2026 4.1). Um toque no
+ * dia certo grava; o quando continua o mesmo, com as horas do dia novo, e a equipe é avisada de novo (o ciente antigo
+ * cai sozinho em dados.repo). Não é reagendar: não pede motivo nem muda o status. Desfazer por 5 s.
+ * @param {string} id
+ */
+export function abrirTrocarData(id) {
+  const a = servico(id);
+  const u = usuarioAtual();
+  if (!a || !u) return;
+  if (!podeEditarServico(a, u)) { ui.toast(regras.statusAtivo(a.status) ? 'Só quem agendou ou a gestão troca a data' : 'Serviço encerrado não muda de data', 'erro'); return; }
+  const c = { id: a.id, tipoId: a.tipoId || null, setorId: a.setorId || null, data: a.data, periodo: 'dia' };
+  const estado = { mes: util.inicioMes(a.data >= util.hojeISO() ? a.data : util.hojeISO()), horaProvisoria: '', mostrarAssimMesmo: false, duracaoMin: 0 };
+  const hoje = util.hojeISO();
+  const amanha = util.addDias(hoje, 1);
+  const corpo = () =>
+    '<p class="registrar-nota">Marcado para <strong>' + esc(util.fmtDataMedia(a.data)) + '</strong>, ' + esc(textoDoQuando(a)) +
+    '. Toque no dia certo: o horário continua o mesmo e a equipe é avisada de novo.</p>' +
+    '<div class="registrar-chips registrar-trocar-atalhos" role="group" aria-label="Dia">' +
+    chipRegistrarHTML('Hoje', 'trocar-dia', hoje, a.data === hoje) + chipRegistrarHTML('Amanhã', 'trocar-dia', amanha, a.data === amanha) + '</div>' +
+    '<div class="registrar-cal" data-aberto data-parte="calendario">' + calendarioMesHTML(c, estado, { todosOsDias: true }) + '</div>';
+  const { el, fechar } = ui.abrirSheet({ titulo: 'Trocar a data', corpo: '<div data-parte="trocar">' + corpo() + '</div>' });
+  const aplicar = (iso) => {
+    if (!util.dataValida(iso) || iso < hoje) return;
+    if (iso === a.data) { fechar(); ui.toast('A data já é essa', 'info'); return; }
+    /* O desfazer devolve também o lugar na rota do carro, que a troca de dia desfaz. */
+    const antes = { data: a.data, quando: dados.quandoDe(a), horaInicio: a.horaInicio, horaFim: a.horaFim, depoisDeId: a.depoisDeId || null };
+    const r = salvarServico(horasNoDia(a, iso), { id, motivoAuditoria: 'Data corrigida' });
+    if (!r.ok) { ui.toast(r.erros[0].mensagem + (r.erros[0].campo === 'conflito' ? '. Use Reagendar' : ''), 'erro'); return; }
+    fechar();
+    ui.toastDesfazer('Data trocada para ' + util.fmtDataMedia(iso), {
+      ms: 5000,
+      aoDesfazer: () => { salvarServico(antes, { id, motivoAuditoria: 'Troca de data desfeita' }); ui.rerender(); }
+    });
+    ui.rerender();
+  };
+  ui.delegar(el, '[data-acao]', 'click', (acao, alvo) => {
+    if (acao === 'mes-anterior' || acao === 'mes-seguinte') {
+      tratarAcaoQuando(acao, alvo, c, estado);
+      const caixa = el.querySelector('[data-parte="trocar"]');
+      if (caixa) caixa.innerHTML = corpo();
+      return;
+    }
+    if (acao === 'escolher-dia' || acao === 'trocar-dia') aplicar(alvo.getAttribute('data-valor'));
+  });
+}
+
+/** Onde se edita um serviço: o registro do grupo e do app na tela Agendar; o despacho da loja no formulário completo. */
+function rotaDeEdicao(id) {
+  const a = servico(id);
+  return a && !ehDespacho(a.origem) ? '#/registrar' + ui.montarQuery({ editar: id }) : '#/servico/' + id + '/editar';
 }
 
 function cartaoMotivo(rotulo, texto, meta) {
@@ -617,7 +813,7 @@ function historicoHTML(a) {
 }
 
 function rodapeDetalheHTML(a, u, passo, acoes) {
-  const temMenu = ['editar', 'reagendar', 'cancelar', 'naoRealizado', 'duplicar', 'avisarAtraso', 'reabrir', 'trocarCarro', 'liberar'].some((k) => acoes[k]);
+  const temMenu = podeEditarServico(a, u) || ['editar', 'reagendar', 'cancelar', 'naoRealizado', 'duplicar', 'avisarAtraso', 'reabrir', 'trocarCarro', 'liberar'].some((k) => acoes[k]);
   const menu = temMenu ? '<button type="button" class="btn-icone" data-acao="menu" data-id="' + esc(a.id) + '" aria-label="Mais ações">' + icone('pontos', 22) + '</button>' : '';
   let principal;
   if (passo) {
@@ -630,16 +826,21 @@ function rodapeDetalheHTML(a, u, passo, acoes) {
   return '<div class="rodape-acoes">' + principal + menu + '</div>';
 }
 
-/** Detalhe (8.4). Trata inexistente e fora do setor. @param {{params:{id:string}, query:{foco?:string}, alvo:HTMLElement, usuario:object}} ctx */
+/**
+ * Detalhe (8.4). Desde dezembro de 2026 abre com a ficha na ordem do modelo do grupo (Data, Cliente, Tipo de serviço,
+ * Local com as paradas, Veículo com a posição na rota, Equipe com o ciente de cada pessoa e Status), a faixa do
+ * "Ciente" para quem foi marcado, e a correção no lugar: "Trocar a data" e "Editar". Trata inexistente e fora do setor.
+ * @param {{params:{id:string}, query:{foco?:string}, alvo:HTMLElement, usuario:object}} ctx */
 export function telaDetalhe(ctx) {
   const { params, alvo } = ctx;
   const query = ctx.query || {};
   const u = ctx.usuario || usuarioAtual();
   const a = servico(params.id);
   if (!a) { telaErro(alvo, 'Serviço não encontrado', 'Ele pode ter sido removido ou o endereço está errado.'); return; }
-  if (!u || !dados.visivel(a, u)) { telaErro(alvo, 'Serviço fora do seu setor', 'Você só vê os serviços dos seus setores ou em que está alocado.'); return; }
+  if (!u || !podeVerServico(a, u)) { telaErro(alvo, 'Serviço fora do seu setor', 'Você só vê os serviços dos seus setores, os que agendou ou em que está alocado.'); return; }
   const acoes = regras.acoesDisponiveis(a, u);
   const passo = regras.proximoPasso(a, u);
+  const podeEditar = podeEditarServico(a, u);
   // Data e horário viram um bloco só (espaços fixos): no celular o subtítulo
   // quebra em duas linhas logo depois do " · " e a hora nunca some nem parte no meio.
   // O espaço antes do ponto também é fixo, para o separador nunca ficar sozinho no fim da linha.
@@ -652,7 +853,7 @@ export function telaDetalhe(ctx) {
     acoes: '<button type="button" class="btn-icone" data-acao="menu" data-id="' + esc(a.id) + '" aria-label="Mais ações">' + icone('pontos', 22) + '</button>'
   });
   if (cab) ui.delegar(cab, '[data-acao="menu"]', 'click', () => abrirMenuAcoes(a.id));
-  const html = '<div class="detalhe">' + chipsDetalhe(a) + linhaQuandoHTML(a) + faixaDetalhe(a, u, acoes) + cartaoClienteHTML(a) + quemVaiHTML(a, acoes) +
+  const html = '<div class="detalhe">' + chipsDetalhe(a) + faixaCienteHTML(a, u) + faixaDetalhe(a, u, acoes) + fichaHTML(a, u, podeEditar) + contatoClienteHTML(a) +
     '<section class="secao"><div class="secao-titulo">Checklist</div>' + checklistHTML(a, { editavel: acoes.checklist }) + '</section>' +
     notaInternaHTML(a, u) + historicoClienteHTML(a) +
     motivosHTML(a) + historicoHTML(a) + '</div>' + rodapeDetalheHTML(a, u, passo, acoes);
@@ -686,7 +887,9 @@ function abrirMenuAcoes(id) {
   if (!a || !u) return;
   const acoes = acoesDoServico(a, u);
   const itens = [];
-  if (acoes.editar) itens.push(itemMenu('editar', id, 'editar', 'Editar'));
+  const podeEditar = podeEditarServico(a, u);
+  if (podeEditar) itens.push(itemMenu('editar', id, 'editar', 'Editar'));
+  if (podeEditar) itens.push(itemMenu('trocarData', id, 'calendario', 'Trocar a data'));
   if (acoes.reagendar) itens.push(itemMenu('reagendar', id, 'sincronizar', 'Reagendar'));
   if (acoes.reagendar) itens.push(itemMenu('sugestoes', id, 'relogio', 'Sugerir horários ao cliente'));
   if (acoes.trocarCarro) itens.push(itemMenu('trocarCarro', id, 'caminhao', 'Trocar carro'));
@@ -757,7 +960,10 @@ async function statusDeCampo(id, para) {
 export function executarAcao(acao, id, opcoes = {}) {
   switch (acao) {
     case 'abrir': ui.irPara('#/servico/' + id); return true;
-    case 'editar': case 'trocar': ui.irPara('#/servico/' + id + '/editar'); return true;
+    case 'editar': case 'trocar': ui.irPara(rotaDeEdicao(id)); return true;
+    case 'trocarData': case 'trocar-data': abrirTrocarData(id); return true;
+    case 'ciente': darCiente(id); return true;
+    case 'reavisar': reavisarEquipe(id); return true;
     case 'remanejar': ui.irPara('#/servico/' + id + '/editar?foco=conflito'); return true;
     case 'reagendar': abrirReagendar(id); return true;
     case 'cancelar': abrirCancelar(id); return true;
@@ -796,12 +1002,60 @@ export function executarAcao(acao, id, opcoes = {}) {
 const ORIGEM_PADRAO = 'loja';
 const ehDespacho = (origem) => (origem || ORIGEM_PADRAO) === 'loja';
 
+/** Quem agendou um registro que não é despacho da loja, enquanto o serviço está aberto. */
+function ehAutorDoRegistro(a, u) {
+  return !!a && !!u && a.criadoPor === u.id && !ehDespacho(a.origem) && regras.statusAtivo(a.status);
+}
+
+/**
+ * Quem pode corrigir um serviço: quem já podia (regras.acoesDisponiveis) e quem agendou. No grupo, a data errada se
+ * resolvia apagando a mensagem e postando de novo, e só quem postou podia fazer isso (GRUPO-DEZ-2026 4.1); aqui virou
+ * editar. O despacho da loja continua só com quem tem a capacidade de editar.
+ */
+function podeEditarServico(a, u) {
+  if (!a || !u) return false;
+  return regras.acoesDisponiveis(a, u).editar || ehAutorDoRegistro(a, u);
+}
+
+/** Ver o detalhe: a visibilidade de sempre, mais quem agendou (quem despacha não está na equipe e precisa acompanhar). */
+function podeVerServico(a, u) {
+  return !!a && !!u && (dados.visivel(a, u) || a.criadoPor === u.id);
+}
+
+/**
+ * O quando e o período de um candidato, coerentes entre si (esquema 6). Tela nova manda `quando` e ele vence; tela
+ * antiga manda só `periodo`, e o quando que já estava gravado continua enquanto combinar com ele ("primeiro horário"
+ * é manhã, "depois das" é hora). Um "depois das" que recebeu hora exata numa tela antiga vira hora marcada.
+ */
+function quandoDoCandidato(cand, base, c) {
+  if (dados.QUANDOS[cand.quando]) {
+    return { quando: cand.quando, periodo: dados.quandoParaPeriodo(cand.quando), horaAproximada: dados.QUANDOS[cand.quando].aproximado };
+  }
+  const periodo = dados.PERIODOS[c.periodo] ? c.periodo : 'hora';
+  let quando = dados.QUANDOS[base.quando] && dados.quandoParaPeriodo(base.quando) === periodo ? base.quando : dados.periodoParaQuando(periodo);
+  if (quando === 'depois_das' && cand.horaAproximada === false) quando = 'hora';
+  return { quando, periodo, horaAproximada: dados.QUANDOS[quando].aproximado };
+}
+
+/** As paradas além do local principal, limpas: cada uma com o local e, quando é outro, o cliente. */
+function paradasLimpas(paradas) {
+  return (Array.isArray(paradas) ? paradas : [])
+    .map((p) => ({ clienteNome: String((p && p.clienteNome) || '').trim(), localTexto: String((p && p.localTexto) || '').trim() }))
+    .filter((p) => p.clienteNome || p.localTexto);
+}
+
 function normalizarCandidato(candidato, original) {
   const base = original || {};
-  const c = Object.assign({}, base, candidato || {});
+  const cand = candidato || {};
+  const c = Object.assign({}, base, cand);
   const tipo = c.tipoId ? dados.tipoPorId(c.tipoId) : null;
   const enderecoAConfirmar = !!c.enderecoAConfirmar;
-  const periodo = dados.PERIODOS[c.periodo] ? c.periodo : 'hora';
+  const { quando, periodo, horaAproximada } = quandoDoCandidato(cand, base, c);
+  /* Carona usa o carro sem reservar (GRUPO-DEZ-2026 1.5). Escolher um carro de verdade numa tela que não conhece a
+     carona desfaz a carona; a tela nova manda os dois campos e a carona vence. */
+  const trocouCarro = 'veiculoId' in cand && !!cand.veiculoId && !('carona' in cand);
+  const carona = !trocouCarro && c.carona && c.carona.veiculoId ? { veiculoId: c.carona.veiculoId } : null;
+  const veiculoId = carona ? null : (c.veiculoId || null);
   return {
     tipoId: c.tipoId || null,
     tipoLivre: String(c.tipoLivre || '').trim(),
@@ -809,20 +1063,25 @@ function normalizarCandidato(candidato, original) {
     data: c.data || '',
     horaInicio: c.horaInicio || '',
     horaFim: c.horaFim || '',
+    quando,
     periodo,
-    horaAproximada: periodo !== 'hora',
+    horaAproximada,
     clienteId: c.clienteId || null,
     clienteNome: c.clienteId ? '' : String(c.clienteNome || '').trim(),
     endereco: enderecoAConfirmar ? null : snapshotEndereco(c.endereco),
     enderecoAConfirmar,
     localTexto: String(c.localTexto || '').trim(),
+    paradas: paradasLimpas(c.paradas),
     responsaveis: unicos(c.responsaveis || []),
     /* Quem vai e não está no cadastro (DIRECAO-3 4.2): texto livre ao lado dos ids, nunca no lugar deles. */
     responsavelTexto: String(c.responsavelTexto || '').trim(),
     equipeId: c.equipeId || null,
-    veiculoId: c.veiculoId || null,
-    veiculoTexto: c.veiculoId ? '' : String(c.veiculoTexto || '').trim(),
-    semCarroConfirmado: !!c.semCarroConfirmado && !c.veiculoId,
+    veiculoId,
+    veiculoTexto: veiculoId || carona ? '' : String(c.veiculoTexto || '').trim(),
+    carona,
+    semCarroConfirmado: !!c.semCarroConfirmado && !veiculoId && !carona,
+    /* "Na sequência de": o serviço do mesmo carro e do mesmo dia que vem logo antes. Quem grava é salvarServico. */
+    depoisDeId: c.depoisDeId || null,
     obs: String(c.obs || '').trim(),
     origem: c.origem || ORIGEM_PADRAO,
     autorTexto: String(c.autorTexto || '').trim(),
@@ -898,7 +1157,7 @@ function gravarNovo(c, u, tipo, opcoes) {
        escolhido na conferência, porque o grupo perde exatamente essa informação (DIRECAO-2 D6). */
     motivoCancelamento: null, motivoNaoRealizado: opcoes.motivoNaoRealizado || null, reagendamentos: [], atrasoAvisado: null,
     obsConclusao: null, pendenciasConclusao: null, clienteAprovou: null, assinaturaId: null, concluidoEm: null,
-    ordemRota: null, sucessorId: null
+    ordemRota: null, depoisDeId: null, cientes: [], sucessorId: null
   });
   return repo.transacao(() => {
     const novo = repo.criar('agendamentos', doc);
@@ -917,9 +1176,27 @@ function gravarNovo(c, u, tipo, opcoes) {
   });
 }
 
+/** O carro em cuja rota o serviço entra: o que ele reserva ou o da carona. */
+const carroDoServico = (a) => (a && a.carona && a.carona.veiculoId) || (a && a.veiculoId) || null;
+
+/** Paradas e carona saem legíveis na auditoria, no lugar do JSON cru que dados.diffCampos devolveria. */
+function camposLegiveis(campos, antes, depois) {
+  const paradas = (a) => dados.paradasDe(a).filter((p) => !p.principal)
+    .map((p) => [p.localTexto, p.clienteNome ? 'cliente ' + p.clienteNome : ''].filter(Boolean).join(', ')).join('; ');
+  return campos.map((k) => {
+    if (k.campo === 'paradas') return Object.assign({}, k, { antes: paradas(antes), depois: paradas(depois) });
+    if (k.campo === 'carona') return Object.assign({}, k, { antes: dados.textoDaCarona(antes), depois: dados.textoDaCarona(depois) });
+    return k;
+  });
+}
+
 function gravarEdicao(original, c, u, tipo, opcoes) {
   const mudancas = {};
   for (const k of CAMPOS_SERVICO) if (difere(original[k], c[k])) mudancas[k] = c[k];
+  /* Mudou o dia ou o carro: a posição na rota antiga deixa de valer. Quem vinha na sequência deste passa a vir depois
+     de quem vinha antes dele (dentro da transação), e o serviço chega ao dia novo sem ordem, entrando pela hora. */
+  const saiuDaRota = original.data !== c.data || carroDoServico(original) !== carroDoServico(c);
+  if (saiuDaRota && (original.depoisDeId || original.ordemRota != null)) { mudancas.depoisDeId = null; mudancas.ordemRota = null; }
   if (opcoes.regenerarChecklist && mudancas.tipoId && !(original.checklist || []).some((k) => k.feito)) mudancas.checklist = checklistDoTipo(tipo);
   if (opcoes.modo === 'justificar') mudancas.justificativaConflito = String(opcoes.justificativa).trim();
   if (opcoes.modo === 'pedir') mudancas.liberacao = novaLiberacao(u, opcoes.pedido);
@@ -927,9 +1204,14 @@ function gravarEdicao(original, c, u, tipo, opcoes) {
   if (opcoes.modo === 'normal' && !grave && original.liberacao && original.liberacao.estado === 'pendente') mudancas.liberacao = null;
   if (!Object.keys(mudancas).length) return original;
   return repo.transacao(() => {
+    if (saiuDaRota) {
+      for (const x of dados.agendamentosDoDia(original.data)) {
+        if (x.id !== original.id && x.depoisDeId === original.id) repo.atualizar('agendamentos', x.id, { depoisDeId: original.depoisDeId || null });
+      }
+    }
     const depois = repo.atualizar('agendamentos', original.id, mudancas);
-    const campos = dados.diffCampos(original, depois, Object.keys(mudancas).filter((k) => !['checklist', 'liberacao'].includes(k)));
-    auditarServico(depois, 'servico_editado', { campos: campos.length ? campos : null, motivo: mudancas.liberacao === null ? 'Remanejado, liberação encerrada' : null });
+    const campos = camposLegiveis(dados.diffCampos(original, depois, Object.keys(mudancas).filter((k) => !['checklist', 'liberacao', 'ordemRota'].includes(k))), original, depois);
+    auditarServico(depois, 'servico_editado', { campos: campos.length ? campos : null, motivo: mudancas.liberacao === null ? 'Remanejado, liberação encerrada' : (opcoes.motivoAuditoria || null) });
     registrarConflito(depois, opcoes.modo, opcoes, u);
     const mudouHorario = CAMPOS_HORARIO.some((k) => k in mudancas);
     const mudouRecursos = CAMPOS_RECURSOS.some((k) => k in mudancas);
@@ -972,10 +1254,12 @@ function marcarPresencaDeLoja(a, tipo) {
  * Desde a v3 o que é obrigatório depende de `candidato.origem` (DIRECAO-2 2.1): 'loja' exige cliente, endereço,
  * responsáveis, hora exata e carro conforme o tipo; 'app' e 'whatsapp' exigem só data e tipo (cadastrado ou livre).
  * @param {object} candidato campos de 4.8 mais os da v3 (origem, periodo, tipoLivre, clienteNome, localTexto, veiculoTexto)
+ *   e os do esquema 6 (quando, paradas, carona e depoisDeId)
  * @param {{id?:string|null, justificativa?:string|null, pedirLiberacao?:string|null, regenerarChecklist?:boolean,
  *   status?:string|null, acaoAuditoria?:string|null, motivoAuditoria?:string|null}} [opcoes] pedirLiberacao é o texto do pedido;
- *   status, acaoAuditoria e motivoAuditoria só valem na criação (registro colado do grupo)
- * @returns {{ok:boolean, agendamento?:object, erros?:{campo:string, mensagem:string}[], conflitos?:object[]}}
+ *   status e acaoAuditoria só valem na criação; motivoAuditoria vale também na edição ("Data corrigida")
+ * @returns {{ok:boolean, agendamento?:object, erros?:{campo:string, mensagem:string}[], conflitos?:object[], avisos?:string[]}}
+ *   `avisos` traz o que foi gravado com ressalva (a sequência na rota que não coube)
  */
 export function salvarServico(candidato, opcoes = {}) {
   const u = usuarioAtual();
@@ -994,14 +1278,18 @@ export function salvarServico(candidato, opcoes = {}) {
   const cap = dados.pode('criarServico', u);
   if (!id && !cap) erro('capacidade', 'Você não pode criar serviços');
   if (!id && cap === 'proprios') {
-    /* O modificador 'proprios' (perfil campo): só registro próprio, nunca despacho da loja. */
-    if (despacho) erro('capacidade', 'Você registra o que você mesmo vai fazer; o despacho é da loja');
-    if (!pessoasDe(c).includes(u.id)) erro('responsaveis', 'Você precisa estar neste registro');
+    /* O modificador 'proprios' (perfil campo): agenda pela tela Agendar, nunca pelo despacho completo da loja. A regra
+       antiga, que exigia a própria pessoa na equipe, saiu em dezembro de 2026: no grupo quem agenda nem sempre
+       executa, e marca os executores (GRUPO-DEZ-2026 1.3). */
+    if (despacho) erro('capacidade', 'O formulário completo é da loja. Use Agendar serviço');
   }
   if (c.setorId && !setorPermitido(c.setorId, u, original)) erro('setorId', 'Você só pode agendar nos seus setores');
   if (original) {
-    if (!regras.acoesDisponiveis(original, u).editar) erro('capacidade', regras.statusAtivo(original.status) ? 'Você não pode editar este serviço' : 'Serviço encerrado não pode ser editado');
-    if (CAMPOS_RECURSOS.some((k) => difere(original[k], c[k])) && !dados.pode('alocarRecursos', u)) erro('capacidade', 'Você não pode alterar pessoas, equipe ou carro');
+    if (!podeEditarServico(original, u)) erro('capacidade', regras.statusAtivo(original.status) ? 'Você não pode editar este serviço' : 'Serviço encerrado não pode ser editado');
+    /* Quem agendou corrige o próprio agendamento inteiro, equipe e carro inclusive, como quem apagava e postava de novo. */
+    if (CAMPOS_RECURSOS.concat('carona').some((k) => difere(original[k], c[k])) && !dados.pode('alocarRecursos', u) && !ehAutorDoRegistro(original, u)) {
+      erro('capacidade', 'Você não pode alterar pessoas, equipe ou carro');
+    }
   }
   if (despacho) {
     if (!tipo) erro('tipoId', 'Escolha o tipo de serviço');
@@ -1033,10 +1321,24 @@ export function salvarServico(candidato, opcoes = {}) {
     acaoAuditoria: opcoes.acaoAuditoria || null, motivoAuditoria: opcoes.motivoAuditoria || null,
     motivoNaoRealizado: opcoes.motivoNaoRealizado || null
   };
-  const gravado = original ? gravarEdicao(original, c, u, tipo, extras) : gravarNovo(c, u, tipo, extras);
+  let gravado = original ? gravarEdicao(original, c, u, tipo, extras) : gravarNovo(c, u, tipo, extras);
   /* Edição que não mudou nada devolve o próprio original: aí não há o que marcar de novo. */
   if (!original || gravado !== original) marcarPresencaDeLoja(gravado, tipo);
-  return { ok: true, agendamento: gravado, conflitos };
+  /* "Na sequência de" (GRUPO-DEZ-2026, seção 5): o encaixe reordena a rota do carro inteira, então passa por
+     regras.inserirNaSequencia depois de o serviço existir. Sequência que não cabe (outro dia, outro carro) não derruba
+     a gravação: o serviço fica sem ordem definida e o motivo volta em `avisos`. */
+  const avisos = [];
+  const antes = original ? original.depoisDeId || null : null;
+  const pedido = c.depoisDeId || null;
+  const ficouNaRota = !!original && original.data === gravado.data && carroDoServico(original) === carroDoServico(gravado);
+  /* Serviço novo: encaixa quando pediu. Edição no mesmo dia e carro: encaixa, troca ou sai conforme o pedido mudou.
+     Edição que trocou de dia ou de carro: a sequência antiga já foi desfeita em gravarEdicao, e só um pedido novo vale. */
+  const mexer = original ? pedido !== antes && (ficouNaRota || !!pedido) : !!pedido;
+  if (mexer) {
+    const r = regras.inserirNaSequencia(gravado.id, pedido, u);
+    if (r.ok) gravado = r.agendamento; else avisos.push(r.erro);
+  }
+  return { ok: true, agendamento: gravado, conflitos, avisos };
 }
 
 const MENSAGEM_STATUS = {
@@ -1257,12 +1559,16 @@ function mesDoEstado(c, estado) {
 /**
  * Calendário do mês com os dias que têm vaga (3.4). Dia com vaga: tinta leve, número no acento e ponto.
  * Dia sem vaga, fechado, passado ou além da janela: só o número, sem círculo e sem clique, com o motivo no title.
+ * @param {object} c candidato @param {object} estado guarda o mês visível
+ * @param {{todosOsDias?:boolean, carga?:((iso:string)=>number)|null}} [opcoes] `todosOsDias` libera todo dia que ainda não
+ *   passou (a tela Agendar e o "Trocar a data"); `carga` devolve quantos serviços o dia já tem, e vira `data-carga`
  */
-function calendarioMesHTML(c, estado) {
+function calendarioMesHTML(c, estado, opcoes = {}) {
   const mes = mesDoEstado(c, estado);
+  const op = opcoes || {};
   /* Registro por período (manhã, tarde, dia todo) nunca disputa vaga: qualquer dia que não passou pode ser escolhido,
      inclusive dia fechado, que só avisa (DIRECAO-2 2.3). Só a hora exata precisa de horário livre. */
-  const porPeriodo = !!(c.periodo && c.periodo !== 'hora');
+  const porPeriodo = !!op.todosOsDias || !!(c.periodo && c.periodo !== 'hora');
   const dias = regras.diasComVaga(mes, candidatoDeConsulta(c, estado), opcoesDeConsulta(c, estado)).map((item) => {
     if (!porPeriodo || item.estado === 'passado') return item;
     return Object.assign({}, item, { estado: 'vaga', motivo: item.estado === 'fechado' ? 'Dia marcado como fechado, o registro avisa' : null });
@@ -1285,11 +1591,15 @@ function calendarioMesHTML(c, estado) {
   for (const item of dias) {
     const vaga = item.estado === 'vaga';
     const numero = util.dataDe(item.data).getDate();
-    const aria = util.fmtDataExtensa(item.data) + ', ' + (item.motivo || ROTULO_DIA[item.estado] || '');
+    /* A tela Agendar troca o sentido do ponto: ele marca o dia que já tem serviço do carro ou da equipe escolhidos. */
+    const carga = typeof op.carga === 'function' && item.estado !== 'passado' ? Number(op.carga(item.data)) || 0 : 0;
+    const estadoDito = op.todosOsDias && vaga && !item.motivo ? '' : (item.motivo || ROTULO_DIA[item.estado] || '');
+    const aria = [util.fmtDataExtensa(item.data), estadoDito, carga ? plural(carga, 'serviço já marcado', 'serviços já marcados') : ''].filter(Boolean).join(', ');
     const attrs = ['type="button"', 'class="cal-dia"', 'data-acao="escolher-dia"', 'data-valor="' + item.data + '"', 'data-estado="' + esc(item.estado) + '"'];
     if (!vaga) attrs.push('disabled');
     if (item.data === hoje) attrs.push('data-hoje');
     if (item.data === c.data) attrs.push('data-escolhido');
+    if (carga) attrs.push('data-carga="' + carga + '"');
     if (vaga) attrs.push('aria-pressed="' + (item.data === c.data ? 'true' : 'false') + '"');
     if (item.data === hoje) attrs.push('aria-current="date"');
     if (item.motivo) attrs.push('title="' + esc(item.motivo) + '"');
@@ -2566,33 +2876,42 @@ function abrirTrocarRecurso(e, aoFechar) {
 }
 
 /* ================================================================== */
-/* Registrar (DIRECAO-2, seção 3)                                      */
-/* A única porta de criação: uma tela, quatro blocos e um rodapé que   */
-/* não sai da vista. "Amanhã à tarde estou na loja" em cinco toques,   */
-/* sem teclado. Obrigatório só a data e "o que vou fazer"; cliente,    */
-/* local e carro são texto livre e opcionais, como no grupo. O que era */
-/* o fluxo de quatro passos virou folha que abre sob demanda, e o      */
-/* formulário avançado continua em #/servico/novo para editar e para   */
-/* o despacho da loja.                                                 */
+/* Agendar serviço (docs/redesign/GRUPO-DEZ-2026.md, seção 5, item 1)  */
+/* A única porta de criação, na rota #/registrar. A tela é o modelo do */
+/* grupo AGENDA GREEN, campo por campo e na mesma ordem: Data,         */
+/* Cliente, Tipo de serviço, Local, Veículo, Equipe e Status. Só a     */
+/* data e o tipo de serviço são obrigatórios. A mecânica de escolher   */
+/* o dia é a do calendário do mês; o quando tem as sete formas que o   */
+/* grupo escreve. Quem agenda nem sempre executa: a equipe é marcada   */
+/* à mão e recebe o aviso com o "Ciente". A mesma tela edita um        */
+/* serviço que já existe (?editar=id), no lugar do apagar e postar de  */
+/* novo. O formulário avançado continua em #/servico/novo para o       */
+/* despacho da loja.                                                   */
 /* ================================================================== */
 
 let registrarAtivo = null;
 
-/** Ordem dos chips de período. "Hora exata" abre a coluna de horários livres. */
-const PERIODOS_CHIP = ['manha', 'tarde', 'dia', 'hora'];
-/** Quantos tipos mais usados entram nos chips, além dos tipos sem setor, que vêm sempre primeiro. */
-const MAX_TIPOS_CHIP = 5;
+/** Depois desta hora o padrão da data é amanhã: quase tudo é postado na véspera, no fim da tarde (GRUPO-DEZ-2026 1.6). */
+const CORTE_AMANHA_MIN = 15 * 60;
+/** Quantos tipos entram nos chips de "mais usados". */
+const MAX_TIPOS_CHIP = 6;
 const DIAS_DE_HISTORICO = 60;
-const MAX_SUGESTOES_CLIENTE = 3;
+const MAX_SUGESTOES = 5;
+/** Quantas pessoas aparecem em chip antes do "Ver todas". */
+const MAX_PESSOAS_CHIP = 8;
+/** Locais além do principal num mesmo serviço. */
+const MAX_PARADAS = 6;
+const HORA_HHMM = /^([01]\d|2[0-3]):[0-5]\d$/;
+const ACOES_DO_CALENDARIO = new Set(['escolher-dia', 'mes-anterior', 'mes-seguinte', 'mostrar-assim-mesmo']);
 
-/* ---- Preferências e rascunho (3.7) ---- */
+/* ---- Preferências e rascunho ---- */
 
 function prefsRegistrar(u) {
   const p = u ? dados.prefs(u.id) : {};
-  return Object.assign({ maisOpcoes: false, rascunho: null }, (p && p.registrar) || {});
+  return Object.assign({ rascunho: null }, (p && p.registrar) || {});
 }
 
-/** Grava só dentro da seção `registrar` das preferências; nenhum outro lote escreve aqui (seção 0, regra 7). */
+/** Grava só dentro da seção `registrar` das preferências; nenhum outro módulo escreve aqui. */
 function salvarPrefRegistrar(u, mudancas) {
   if (!u) return;
   dados.salvarPrefs(u.id, { registrar: mudancas });
@@ -2601,17 +2920,21 @@ function salvarPrefRegistrar(u, mudancas) {
 function rascunhoDe(e) {
   const c = e.cand;
   return {
-    data: c.data, periodo: c.periodo, horaInicio: c.horaInicio, horaFim: c.horaFim,
+    v: 2, data: c.data, quando: e.quando, horaMarcada: e.horaMarcada || '', horaDepois: e.horaDepois || '',
     tipoId: c.tipoId || null, tipoTexto: e.tipoTexto || '',
     clienteId: c.clienteId || null, clienteTexto: e.clienteTexto || '', localTexto: e.localTexto || '',
-    veiculoId: c.veiculoId || null, semCarroConfirmado: !!c.semCarroConfirmado, obs: c.obs || '', salvoEm: agora()
+    paradas: (e.paradas || []).map((p) => ({ localTexto: p.localTexto || '', clienteNome: p.clienteNome || '', comCliente: !!p.comCliente })),
+    carroModo: e.carroModo || '', veiculoId: c.veiculoId || null, caronaId: c.carona ? c.carona.veiculoId : null,
+    responsaveis: (c.responsaveis || []).slice(), responsavelTexto: c.responsavelTexto || '',
+    statusInicial: e.statusInicial, obs: c.obs || '', salvoEm: agora()
   };
 }
 
-/* Telefone que tranca no meio do preenchimento é a regra em quem registra de pé, então o rascunho é gravado a
-   cada alteração e restaurado ao voltar. Rascunho de dia que já passou não volta: viraria registro errado. */
+/* Telefone que tranca no meio do preenchimento é a regra em quem agenda de pé, então o rascunho é gravado a cada
+   alteração e restaurado ao voltar. Rascunho de dia que já passou não volta: viraria agendamento errado. Edição de um
+   serviço que já existe não é rascunho. */
 function guardarRascunho(e, u) {
-  if (!u || e.fim) return;
+  if (!u || e.editandoId) return;
   salvarPrefRegistrar(u, { rascunho: rascunhoDe(e) });
 }
 
@@ -2619,114 +2942,236 @@ function limparRascunho(u) {
   salvarPrefRegistrar(u, { rascunho: null });
 }
 
-/* Só data e período não são rascunho: são dois toques que se refazem em menos tempo do que se lê "Rascunho
-   restaurado", e o aviso mais o "Começar do zero" quebravam a meta dos cinco toques. */
+/* Só data e quando não são rascunho: são dois toques que se refazem em menos tempo do que se lê "Rascunho restaurado". */
 function rascunhoTemSubstancia(r) {
   if (!r) return false;
   return !!(r.tipoId || (r.tipoTexto || '').trim() || r.clienteId || (r.clienteTexto || '').trim() ||
-    (r.localTexto || '').trim() || r.veiculoId || r.semCarroConfirmado || (r.obs || '').trim());
+    (r.localTexto || '').trim() || (r.paradas || []).length || r.veiculoId || r.caronaId || r.carroModo === 'sem' ||
+    r.semCarroConfirmado || (r.responsaveis || []).length || (r.responsavelTexto || '').trim() || (r.obs || '').trim());
 }
 
+/** Aceita o rascunho novo (v 2) e o da tela Registrar antiga, que guardava `periodo` e `horaInicio`. */
 function aplicarRascunho(e, r) {
   if (!r || !r.data || r.data < util.hojeISO()) return false;
   const c = e.cand;
   c.data = r.data;
-  c.periodo = dados.PERIODOS[r.periodo] ? r.periodo : 'hora';
-  if (r.horaInicio) c.horaInicio = r.horaInicio;
-  if (r.horaFim) c.horaFim = r.horaFim;
+  e.mes = util.inicioMes(c.data);
+  e.quando = dados.QUANDOS[r.quando] ? r.quando : dados.periodoParaQuando(r.periodo === 'hora' && !r.horaInicio ? 'dia' : r.periodo);
+  const horaAntiga = HORA_HHMM.test(r.horaInicio || '') ? r.horaInicio : '';
+  e.horaMarcada = HORA_HHMM.test(r.horaMarcada || '') ? r.horaMarcada : (e.quando === 'hora' ? horaAntiga : '');
+  e.horaDepois = HORA_HHMM.test(r.horaDepois || '') ? r.horaDepois : '';
   const tipo = r.tipoId ? dados.tipoPorId(r.tipoId) : null;
   c.tipoId = tipo ? tipo.id : null;
-  if (tipo) c.setorId = tipo.setorPadrao;
+  c.setorId = tipo ? tipo.setorPadrao : null;
   e.tipoTexto = r.tipoTexto || (tipo ? tipo.nome : '');
   const cli = r.clienteId ? dados.clientePorId(r.clienteId) : null;
   c.clienteId = cli ? cli.id : null;
-  if (cli && cli.enderecos && cli.enderecos[0]) c.endereco = snapshotEndereco(cli.enderecos[0]);
+  c.endereco = cli && cli.enderecos && cli.enderecos[0] ? snapshotEndereco(cli.enderecos[0]) : null;
   e.clienteTexto = r.clienteTexto || (cli ? cli.nome : '');
   e.localTexto = r.localTexto || '';
+  e.paradas = (Array.isArray(r.paradas) ? r.paradas : []).slice(0, MAX_PARADAS)
+    .map((p) => ({ localTexto: String((p && p.localTexto) || ''), clienteNome: String((p && p.clienteNome) || ''), comCliente: !!(p && (p.comCliente || p.clienteNome)) }));
   const veiculo = r.veiculoId ? dados.veiculoPorId(r.veiculoId) : null;
-  c.veiculoId = veiculo ? veiculo.id : null;
-  c.semCarroConfirmado = !!r.semCarroConfirmado && !c.veiculoId;
+  const carona = r.caronaId ? dados.veiculoPorId(r.caronaId) : null;
+  c.veiculoId = null;
+  c.carona = null;
+  c.semCarroConfirmado = false;
+  c.veiculoTexto = '';
+  e.carroModo = '';
+  if (r.carroModo === 'carona' || carona) { e.carroModo = 'carona'; c.carona = carona ? { veiculoId: carona.id } : null; }
+  else if (veiculo) { e.carroModo = 'carro'; c.veiculoId = veiculo.id; }
+  else if (r.carroModo === 'sem' || r.semCarroConfirmado) { e.carroModo = 'sem'; c.semCarroConfirmado = true; }
+  c.responsaveis = unicos((Array.isArray(r.responsaveis) ? r.responsaveis : []).filter((id) => { const p = dados.usuarioPorId(id); return !!p && p.ativo !== false; }));
+  c.responsavelTexto = String(r.responsavelTexto || '');
+  e.statusInicial = r.statusInicial === 'em_andamento' ? 'em_andamento' : 'agendado';
+  e.statusTocado = e.statusInicial === 'em_andamento';
   c.obs = r.obs || '';
+  e.obsAberta = !!c.obs;
   return true;
 }
 
 /* ---- Estado ---- */
 
+/** Data padrão da tela: hoje, ou amanhã depois das 15h, que é quando o grupo passa a postar o dia seguinte. */
+function dataPadraoAgendar() {
+  const hoje = util.hojeISO();
+  return util.agoraMin() >= CORTE_AMANHA_MIN ? util.addDias(hoje, 1) : hoje;
+}
+
 /**
- * Estado da tela. Reusa o estado do formulário avançado (mesmo candidato, mesmas listas de pessoas e equipes) e
- * acrescenta o que é só daqui: período, o texto do "o que vou fazer", o texto de cliente e local, as gavetas do
- * calendário e dos horários, o "Mais opções" e a confirmação.
+ * Estado da tela Agendar. Reusa o candidato do formulário avançado (criarEstadoForm) e acrescenta o que é do modelo do
+ * grupo: o quando em sete formas, as paradas, a carona, a sequência na rota e o status com que o serviço nasce.
+ * Com `query.editar` a mesma tela edita um serviço que já existe, que é o que substitui o apagar e postar de novo.
+ * Quem agenda não entra sozinho na equipe: despacho é a regra no grupo (GRUPO-DEZ-2026 1.3).
  */
-function criarEstadoRegistrar(query, chave, u) {
-  const e = criarEstadoForm(null, query || {}, chave);
+function criarEstadoAgendar(query, chave, u, opcoes = {}) {
+  const q = query || {};
+  const original = q.editar ? servico(q.editar) : null;
+  const e = criarEstadoForm(original, original ? {} : q, chave);
   const c = e.cand;
-  c.origem = 'app';
-  c.criadoPor = u ? u.id : null;
-  /* O autor nunca é perguntado: quem escreve é quem faz (DIRECAO-2 D1). */
-  if (u && !c.responsaveis.length) c.responsaveis = [u.id];
-  if (!c.data) c.data = dataPadrao();
-  c.periodo = query && query.inicio ? 'hora' : 'dia';
+  e.query = q;
+  e.editandoId = original ? original.id : null;
+  if (original) {
+    c.origem = original.origem || 'app';
+    c.criadoPor = original.criadoPor || null;
+    c.responsavelTexto = original.responsavelTexto || '';
+    c.carona = original.carona && original.carona.veiculoId ? { veiculoId: original.carona.veiculoId } : null;
+    c.depoisDeId = original.depoisDeId || null;
+  } else {
+    c.origem = 'app';
+    c.criadoPor = u ? u.id : null;
+    c.responsavelTexto = '';
+    c.carona = null;
+    c.depoisDeId = null;
+    if (!q.data || !util.dataValida(q.data)) c.data = dataPadraoAgendar();
+  }
+  e.mes = util.inicioMes(c.data || util.hojeISO());
   const tipo = c.tipoId ? dados.tipoPorId(c.tipoId) : null;
   const cli = c.clienteId ? dados.clientePorId(c.clienteId) : null;
-  e.tipoTexto = tipo ? tipo.nome : '';
-  e.clienteTexto = cli ? cli.nome : '';
-  e.localTexto = c.endereco ? util.enderecoTexto(c.endereco) : '';
-  e.calendario = false;
+  e.tipoTexto = tipo ? tipo.nome : String(c.tipoLivre || '');
+  e.clienteTexto = cli ? cli.nome : String(c.clienteNome || '');
+  e.localTexto = c.endereco ? util.enderecoTexto(c.endereco) : String(c.localTexto || '');
+  e.paradas = original
+    ? (original.paradas || []).map((p) => ({ localTexto: p.localTexto || '', clienteNome: p.clienteNome || '', comCliente: !!p.clienteNome }))
+    : [];
+  /* O quando: no serviço que já existe, o que está gravado ("agora" de ontem é só uma hora marcada); no novo, dia todo,
+     que é o que a linha da Data diz quando vem sem hora nenhuma. Link com hora (da grade) já abre em hora marcada. */
+  e.quando = 'dia_todo';
+  e.horaMarcada = '';
+  e.horaDepois = '';
+  if (original) {
+    const gravado = dados.quandoDe(original);
+    e.quando = gravado === 'agora' ? 'hora' : gravado;
+    if (e.quando === 'hora') {
+      e.horaMarcada = original.horaInicio || '';
+      const dur = min(original.horaFim || '00:00') - min(original.horaInicio || '00:00');
+      if (dur > 0) e.duracaoMin = dur;
+    }
+    if (e.quando === 'depois_das') e.horaDepois = original.horaInicio || '';
+  } else if (q.inicio && HORA_HHMM.test(q.inicio)) {
+    e.quando = 'hora';
+    e.horaMarcada = q.inicio;
+  }
+  e.carroModo = c.carona ? 'carona' : c.veiculoId ? 'carro' : c.semCarroConfirmado ? 'sem' : (String(c.veiculoTexto || '').trim() ? 'texto' : '');
+  e.calendarioAberto = false;
   e.horas = false;
-  e.horaProvisoria = c.horaInicio || '';
-  e.recursoManual = false;
-  e.recursoSugerido = null;
-  e.criadoId = null;
-  e.fim = false;
+  e.horaProvisoria = '';
+  e.statusInicial = 'agendado';
+  e.statusTocado = false;
+  e.equipeBusca = '';
+  e.equipeTodos = false;
+  e.equipeLivreAberto = false;
+  e.equipeLivreTexto = '';
+  e.obsAberta = !!String(c.obs || '').trim();
   e.avisoGravacao = '';
   e.restaurado = false;
-  /* "Escrever como no grupo" (DIRECAO-3 5.4): mora no estado da tela, não no rascunho; o que vale como rascunho
-     é o que já virou campo. */
+  /* "Escrever como no grupo" mora no estado da tela, não no rascunho: o que vale como rascunho é o que já virou campo. */
   e.textoGrupo = '';
-  e.quemBusca = '';
-  if (c.responsavelTexto == null) c.responsavelTexto = '';
-  const prefs = prefsRegistrar(u);
-  e.maisOpcoes = !!prefs.maisOpcoes;
-  /* O FAB manda sempre a data do dia em que se tocou, então "só data" ainda é entrada em branco e o rascunho
-     volta; o dia pedido pelo link é que vence. Link com tipo, cliente ou hora abre limpo, porque ali o pedido é outro. */
-  const chaves = Object.keys(query || {});
-  const soData = !chaves.length || (chaves.length === 1 && chaves[0] === 'data');
-  if (soData && rascunhoTemSubstancia(prefs.rascunho) && aplicarRascunho(e, prefs.rascunho)) {
-    e.restaurado = true;
-    if (query && query.data) c.data = query.data;
+  /* O FAB manda sempre a data do dia em que se tocou, então "só data" ainda é entrada em branco e o rascunho volta; o
+     dia pedido pelo link é que vence. Link com tipo, cliente ou hora abre limpo, porque ali o pedido é outro. */
+  if (!original && !opcoes.semRascunho) {
+    const prefs = prefsRegistrar(u);
+    const chaves = Object.keys(q);
+    const soData = !chaves.length || (chaves.length === 1 && chaves[0] === 'data');
+    if (soData && rascunhoTemSubstancia(prefs.rascunho) && aplicarRascunho(e, prefs.rascunho)) {
+      e.restaurado = true;
+      if (q.data && util.dataValida(q.data)) { c.data = q.data; e.mes = util.inicioMes(c.data); }
+    }
   }
-  aplicarPeriodo(e);
+  aplicarQuando(e);
   return e;
 }
 
+/** A duração do serviço nesta tela: a escolhida nos chips, a do tipo cadastrado ou os 60 min de quem não tem tipo. Nunca sai das horas de um período. */
+function duracaoServico(e) {
+  const pedida = Number(e.duracaoMin);
+  if (pedida > 0) return pedida;
+  const tipo = e.cand.tipoId ? dados.tipoPorId(e.cand.tipoId) : null;
+  return tipo && tipo.duracaoPadraoMin ? tipo.duracaoPadraoMin : DURACAO_SEM_TIPO_MIN;
+}
+
+const horaDoQuando = (e) => (e.quando === 'hora' ? e.horaMarcada : e.quando === 'depois_das' ? e.horaDepois : '');
+/** O carro que dá a rota do dia: o que o serviço reserva ou o da carona. */
+const carroDaRota = (e) => (e.cand.carona && e.cand.carona.veiculoId) || e.cand.veiculoId || null;
+
+/** A rota do carro escolhido no dia escolhido, sem o próprio serviço quando ele está sendo editado. */
+function rotaParaEncaixe(e) {
+  const carro = carroDaRota(e);
+  if (!carro || !e.cand.data) return [];
+  return regras.rotaDoCarro(carro, e.cand.data).filter((t) => t.agendamento.id !== e.editandoId);
+}
+
 /**
- * Período vira hora sem mentir (DIRECAO-2 2.3): a interface mostra "Tarde", o dado guarda 13:30 às 18:30 e
- * `horaAproximada`, que faz o conflito avisar em vez de bloquear.
- * @returns {{horaInicio:string, horaFim:string, fechado:boolean}|null}
+ * O quando vira hora sem mentir (regras.horasDoQuando): a interface mostra "Primeiro horário", o dado guarda 08:00 e a
+ * marca de hora aproximada, que faz o conflito avisar em vez de bloquear. "Agora" só existe na data de hoje, "Em
+ * andamento" só nasce em serviço de hoje, e a sequência cai quando o carro ou o dia deixam de ter o serviço de antes.
+ * Hora marcada e "depois das" sem a hora ainda dita ficam incompletos (o rodapé segura o botão), com as horas do dia
+ * todo só para a disponibilidade de carro e gente ter um intervalo.
+ * @returns {object|null} as horas aplicadas
  */
-function aplicarPeriodo(e) {
+function aplicarQuando(e) {
   const c = e.cand;
-  if (c.periodo === 'hora') {
-    /* As horas de um período (08:00 às 18:30 do "dia todo") não valem como duração da hora exata: sem isso a
-       coluna procurava vaga de dez horas e não achava nenhuma. A duração volta a ser a do tipo ou a da config. */
-    if (c.horaAproximada) c.horaFim = '';
-    c.horaAproximada = false;
-    if (!c.horaInicio) c.horaInicio = inicioPadrao(c);
-    c.horaFim = fimPorDuracao(c.horaInicio, duracaoEmVigor(c, e));
-    return null;
+  const hoje = util.hojeISO();
+  if (!dados.QUANDOS[e.quando]) e.quando = 'dia_todo';
+  if (e.quando === 'agora' && c.data !== hoje) e.quando = 'dia_todo';
+  if (e.statusInicial === 'em_andamento' && c.data !== hoje) { e.statusInicial = 'agendado'; e.statusTocado = false; }
+  let horas = c.data ? regras.horasDoQuando(c.data, e.quando, horaDoQuando(e), c.setorId, { duracaoMin: duracaoServico(e) }) : null;
+  e.quandoIncompleto = !horas;
+  if (!horas && c.data) horas = regras.horasDoQuando(c.data, 'dia_todo', null, c.setorId, {});
+  c.quando = e.quando;
+  if (horas) {
+    c.periodo = dados.quandoParaPeriodo(e.quando);
+    c.horaAproximada = e.quandoIncompleto ? true : horas.horaAproximada;
+    c.horaInicio = horas.horaInicio;
+    c.horaFim = horas.horaFim;
   }
-  const horas = regras.horasDoPeriodo(c.data, c.periodo, c.setorId);
-  if (horas) { c.horaInicio = horas.horaInicio; c.horaFim = horas.horaFim; }
-  c.horaAproximada = true;
+  if (c.depoisDeId && !rotaParaEncaixe(e).some((t) => t.agendamento.id === c.depoisDeId)) c.depoisDeId = null;
   return horas;
 }
 
-/* ---- Blocos ---- */
+/* ---- Textos ---- */
 
-function rotuloBlocoHTML(texto, opcional) {
-  return '<div class="registrar-rotulo">' + esc(texto) +
-    (opcional ? '<span class="registrar-opcional">opcional</span>' : '') + '</div>';
+/** "terça", "sábado": o dia da semana como o grupo escreve, sem o "feira". */
+const diaDaSemanaCurto = (iso) => util.DIAS_SEM[util.diaSemana(iso)].replace('-feira', '');
+
+/**
+ * O quando por extenso, para a linha de tradução da tela e para o detalhe: "primeiro horário, a partir das 08:00",
+ * "manhã, das 08:00 às 12:00", "às 08:30, até 10:00", "depois das 17:30". Serve ao candidato e ao serviço gravado.
+ * @param {object} a @param {{agora?:boolean}} [opcoes] `agora` mantém a palavra "agora" (só faz sentido enquanto se agenda)
+ */
+function textoDoQuando(a, opcoes = {}) {
+  const q = dados.quandoDe(a);
+  const ini = a.horaInicio || '';
+  const fim = a.horaFim || '';
+  if (q === 'agora' && opcoes.agora) return ini ? 'agora, ' + ini : 'agora';
+  if (q === 'hora' || q === 'agora') return ini ? 'às ' + ini + (fim ? ', até ' + fim : '') : 'hora a marcar';
+  if (q === 'depois_das') return ini ? 'depois das ' + ini : 'depois, hora a combinar';
+  if (q === 'primeiro_horario') return 'primeiro horário' + (ini ? ', a partir das ' + ini : '');
+  return dados.QUANDOS[q].curto + (ini && fim ? ', das ' + ini + ' às ' + fim : '');
 }
+
+/** "o Bongô", "a 02", "a Strada": carro que começa com número ou termina em "a" pede o artigo feminino, como em "carona na 02". */
+const artigoDoCarro = (nome) => (/^\d/.test(String(nome || '')) || /a$/i.test(String(nome || '')) ? 'a ' : 'o ') + nome;
+const nomeDoVeiculo = (v) => (v ? String(v.apelido || v.nome || '') : '');
+
+/** A linha que diz o que vai ser gravado, para não haver surpresa depois: "Amanhã, quarta, 16/12, primeiro horário, a partir das 08:00". */
+function traducaoHTML(e) {
+  const c = e.cand;
+  if (!c.data) return '<p class="registrar-traducao" data-parte="traducao">Escolha a data</p>';
+  const hoje = util.hojeISO();
+  const partes = [];
+  if (c.data === hoje) partes.push('Hoje');
+  else if (c.data === util.addDias(hoje, 1)) partes.push('Amanhã');
+  partes.push(diaDaSemanaCurto(c.data), util.fmtData(c.data).slice(0, 5));
+  if (e.quando === 'hora' && !e.horaMarcada) partes.push('escolha a hora');
+  else if (e.quando === 'depois_das' && !e.horaDepois) partes.push('diga depois de que horas');
+  else partes.push(textoDoQuando(c, { agora: true }));
+  const fechado = regras.motivoDiaFechado(c.data, c.setorId);
+  const aviso = fechado ? '<span class="registrar-traducao-aviso">' + esc(fechado.texto) + '</span>' : '';
+  return '<p class="registrar-traducao" data-parte="traducao" aria-live="polite">' + esc(maiusculaInicial(partes.join(', '))) + aviso + '</p>';
+}
+
+/* ---- Peças ---- */
 
 function chipRegistrarHTML(rotulo, acao, valor, ativo, conteudo) {
   return '<button type="button" class="chip-registrar" data-acao="' + esc(acao) + '"' +
@@ -2735,109 +3180,152 @@ function chipRegistrarHTML(rotulo, acao, valor, ativo, conteudo) {
     (conteudo || '') + '<span>' + esc(rotulo) + '</span></button>';
 }
 
-function blocoQuandoRegistrarHTML(e) {
-  const c = e.cand;
-  const hoje = util.hojeISO();
-  const amanha = util.addDias(hoje, 1);
-  const outroDia = !!c.data && c.data !== hoje && c.data !== amanha;
-  const chipsData = [
-    chipRegistrarHTML('Hoje', 'reg-dia', hoje, c.data === hoje),
-    chipRegistrarHTML('Amanhã', 'reg-dia', amanha, c.data === amanha),
-    chipRegistrarHTML(outroDia ? util.fmtDataMedia(c.data) : 'Outro dia', 'reg-calendario', '', outroDia || e.calendario)
-  ].join('');
-  const calendario = e.calendario
-    ? '<div class="registrar-gaveta" data-parte="calendario" aria-label="Calendário do mês">' + calendarioMesHTML(c, e) + '</div>'
-    : '';
-  const chipsPeriodo = PERIODOS_CHIP.map((p) => {
-    const ativo = c.periodo === p;
-    const rotulo = p === 'hora' && ativo && c.horaInicio && !e.horas ? c.horaInicio : dados.PERIODOS[p].rotulo;
-    return chipRegistrarHTML(rotulo, p === 'hora' ? 'reg-hora-exata' : 'reg-periodo', p, ativo);
-  }).join('');
-  const horarios = e.horas
-    ? '<div class="registrar-gaveta" data-parte="horarios">' + duracoesHTML(e) +
-      colunaHorariosHTML(c, e, { acao: 'reg-horario', comGesto: true }) + '</div>'
-    : '';
-  return '<section class="registrar-bloco">' + rotuloBlocoHTML('Quando') +
-    '<div class="registrar-chips" role="group" aria-label="Dia">' + chipsData + '</div>' + calendario +
-    '<div class="registrar-chips" role="group" aria-label="Período">' + chipsPeriodo + '</div>' + horarios +
-    traducaoHTML(e) + '</section>';
+/**
+ * Um bloco da tela: o rótulo igual ao do modelo do grupo e o controle. No desktop o rótulo vira a coluna da esquerda,
+ * como a ficha do grupo lida de cima para baixo; no celular ele fica em cima do controle.
+ * @param {string} chave @param {string} rotulo @param {string} controle HTML @param {{para?:string}} [opcoes] `para` é o id do campo que o rótulo nomeia
+ */
+function blocoHTML(chave, rotulo, controle, opcoes = {}) {
+  const idRotulo = 'ag-rotulo-' + chave;
+  const cab = opcoes.para
+    ? '<label class="registrar-rotulo" for="' + esc(opcoes.para) + '">' + esc(rotulo) + '</label>'
+    : '<div class="registrar-rotulo" id="' + esc(idRotulo) + '">' + esc(rotulo) + '</div>';
+  return '<section class="registrar-bloco" data-bloco="' + esc(chave) + '"' +
+    (opcoes.para ? '' : ' role="group" aria-labelledby="' + esc(idRotulo) + '"') + '>' + cab +
+    '<div class="registrar-controle">' + controle + '</div></section>';
 }
 
-/** A linha que diz o que vai ser gravado, para não haver surpresa depois na grade (DIRECAO-2 3.3). */
-function traducaoHTML(e) {
-  const c = e.cand;
-  if (!c.data) return '<p class="registrar-traducao" data-parte="traducao">Escolha o dia</p>';
-  const partes = [util.fmtDataExtensa(c.data)];
-  if (c.periodo === 'hora') partes.push(util.fmtIntervalo(c.horaInicio, c.horaFim));
-  else partes.push(dados.PERIODOS[c.periodo].curto, 'das ' + c.horaInicio + ' às ' + c.horaFim);
-  const fechado = regras.motivoDiaFechado(c.data, c.setorId);
-  const aviso = fechado ? '<span class="registrar-traducao-aviso">' + esc(fechado.texto) + '</span>' : '';
-  return '<p class="registrar-traducao" data-parte="traducao" aria-live="polite">' + esc(partes.join(', ')) + aviso + '</p>';
+/** Campo de texto livre com a caixa de sugestões logo embaixo (preenchida enquanto a pessoa digita). */
+function entradaSugereHTML(op) {
+  const alvo = op.chave + (op.pos != null ? ':' + op.pos : '');
+  return '<input class="entrada" type="text"' + (op.id ? ' id="' + esc(op.id) + '" name="' + esc(op.id) + '"' : '') +
+    ' data-campo="' + esc(op.campo) + '" data-sugere="' + esc(op.chave) + '"' + (op.pos != null ? ' data-pos="' + Number(op.pos) + '"' : '') +
+    ' autocomplete="off" enterkeyhint="next" value="' + esc(op.valor || '') + '" placeholder="' + esc(op.placeholder || '') + '"' +
+    (op.aria ? ' aria-label="' + esc(op.aria) + '"' : '') + (op.somenteLeitura ? ' readonly' : '') + '>' +
+    '<div class="registrar-sugestoes" data-sug-de="' + esc(alvo) + '"></div>';
 }
 
-/** Quantas vezes esta pessoa usou cada tipo nos últimos 60 dias, para ordenar os chips (DIRECAO-2 3.3). */
-function usoDosTipos(u) {
-  const mapa = {};
-  if (!u) return mapa;
-  const desde = util.addDias(util.hojeISO(), -DIAS_DE_HISTORICO);
-  for (const a of repo.listar('agendamentos', (x) => x.tipoId && x.criadoPor === u.id && x.data >= desde)) {
-    mapa[a.tipoId] = (mapa[a.tipoId] || 0) + 1;
+/* ---- Sugestões do que já foi usado ---- */
+
+/** Clientes, tipos e locais escritos em texto livre nos registros, do mais recente para o mais antigo, sem repetir. */
+function indiceRecentes(e) {
+  if (e._recentes) return e._recentes;
+  const lista = repo.listar('agendamentos').sort((x, y) => (y.criadoEm || 0) - (x.criadoEm || 0) || util.compararISO(y.data, x.data));
+  const idx = { cliente: [], tipo: [], local: [] };
+  const vistos = { cliente: new Set(), tipo: new Set(), local: new Set() };
+  const por = (chave, texto) => {
+    const t = String(texto || '').trim();
+    const n = util.normalizar(t).trim();
+    if (!n || vistos[chave].has(n)) return;
+    vistos[chave].add(n);
+    idx[chave].push({ texto: t, norm: n });
+  };
+  for (const a of lista) {
+    por('cliente', a.clienteNome);
+    por('tipo', a.tipoLivre);
+    por('local', a.localTexto);
+    for (const p of (Array.isArray(a.paradas) ? a.paradas : [])) { por('local', p && p.localTexto); por('cliente', p && p.clienteNome); }
   }
-  return mapa;
+  e._recentes = idx;
+  return idx;
 }
 
-function tiposDosChips(e, u) {
+/** Os tipos do cadastro que esta pessoa pode usar, numa lista só. */
+function tiposPermitidos(u, tipoAtualId) {
   const lista = [];
-  for (const [, tipos] of gruposDeTipos(u, e.cand.tipoId)) for (const t of tipos) lista.push(t);
-  /* Até a v3 o tipo sem setor ("Loja") vinha sempre primeiro. Desde a DIRECAO-3 2.2 não vem mais: a faixa
-     "Onde estou" resolve o caso comum em um toque, o chip virou o caso raro e o cadastro já o pôs em `ordem: 13`.
-     A ordem agora é uso nos últimos 60 dias e depois a ordem do cadastro, para todo mundo igual; o tipo sem setor
-     que não entrar no corte fecha a lista, para nunca sumir da tela. */
-  const uso = usoDosTipos(u);
-  const ordenados = lista.slice()
-    .sort((x, y) => (uso[y.id] || 0) - (uso[x.id] || 0) || (Number(x.ordem) || 0) - (Number(y.ordem) || 0));
-  const saida = ordenados.slice(0, MAX_TIPOS_CHIP);
-  for (const t of ordenados) if (!t.setorPadrao && !saida.some((s) => s.id === t.id)) saida.push(t);
-  const escolhido = e.cand.tipoId ? lista.find((t) => t.id === e.cand.tipoId) : null;
-  if (escolhido && !saida.some((t) => t.id === escolhido.id)) saida.push(escolhido);
+  for (const [, tipos] of gruposDeTipos(u, tipoAtualId)) for (const t of tipos) lista.push(t);
+  return lista;
+}
+
+/**
+ * As sugestões de um campo para o que foi digitado: primeiro o cadastro (cliente e tipo), depois os textos que já
+ * foram usados. Nada aparece com o campo vazio, e o que já está escrito igual não é sugerido de volta.
+ * @param {'cliente'|'tipo'|'local'|'parada-local'|'parada-cliente'} chave
+ * @returns {{valor:string, id?:string, sub:string, icone:string}[]}
+ */
+function sugestoesDe(e, u, chave, texto) {
+  const filtro = util.normalizar(String(texto || '')).trim();
+  if (!filtro) return [];
+  const saida = [];
+  const vistos = new Set();
+  const por = (item) => {
+    const n = util.normalizar(item.valor).trim();
+    if (!n || vistos.has(n) || saida.length >= MAX_SUGESTOES) return;
+    if (n === filtro && !item.id) return;
+    vistos.add(n);
+    saida.push(item);
+  };
+  if (chave === 'cliente' || chave === 'parada-cliente') {
+    for (const cli of dados.clientesPorTexto(texto, 3)) {
+      const end = (cli.enderecos || [])[0];
+      por({ valor: cli.nome, id: chave === 'cliente' ? cli.id : '', sub: (end ? util.enderecoCurto(end) + ', ' : '') + 'cadastro', icone: 'usuario' });
+    }
+  }
+  if (chave === 'tipo') {
+    for (const t of tiposPermitidos(u, e.cand.tipoId).filter((x) => util.normalizar(x.nome).includes(filtro)).slice(0, 3)) {
+      por({ valor: t.nome, id: t.id, sub: 'tipo do cadastro', icone: t.icone || 'caixa' });
+    }
+  }
+  if ((chave === 'local' || chave === 'parada-local') && e.cand.clienteId) {
+    const cli = dados.clientePorId(e.cand.clienteId);
+    for (const end of (cli && cli.enderecos) || []) {
+      const t = util.enderecoTexto(end);
+      if (util.normalizar(t).includes(filtro)) por({ valor: t, sub: 'endereço de ' + cli.nome, icone: 'mapa' });
+    }
+  }
+  const idx = indiceRecentes(e);
+  const fonte = chave === 'cliente' || chave === 'parada-cliente' ? idx.cliente : chave === 'tipo' ? idx.tipo : idx.local;
+  for (const r of fonte) {
+    if (saida.length >= MAX_SUGESTOES) break;
+    if (r.norm.includes(filtro)) por({ valor: r.texto, sub: 'já usado', icone: 'historico' });
+  }
   return saida;
 }
 
-function blocoOQueHTML(e, u) {
-  const c = e.cand;
-  const chips = tiposDosChips(e, u)
-    .map((t) => chipRegistrarHTML(t.nome, 'reg-tipo', t.id, c.tipoId === t.id, icone(t.icone || 'caixa', 18)))
-    .join('') + chipRegistrarHTML('Outro tipo', 'reg-outro-tipo', '', false, icone('mais', 18));
-  const campo = '<div class="campo registrar-campo">' +
-    '<label class="campo-rotulo" for="reg-tipo-texto">O que vou fazer</label>' +
-    '<input class="entrada" id="reg-tipo-texto" name="reg-tipo-texto" type="text" data-campo="reg-tipo-texto" autocomplete="off" enterkeyhint="done"' +
-    ' value="' + esc(e.tipoTexto || '') + '" placeholder="Medidas, loja, entrega, visita"></div>';
-  return '<section class="registrar-bloco">' + rotuloBlocoHTML('O que vou fazer') +
-    '<div class="registrar-chips" role="group" aria-label="Tipo de serviço">' + chips + '</div>' + campo + '</section>';
+function sugestoesHTML(e, u, chave, pos, texto) {
+  return sugestoesDe(e, u, chave, texto).map((s) =>
+    '<button type="button" class="registrar-sugestao" data-acao="ag-sugestao" data-chave="' + esc(chave) + '"' +
+    (pos != null ? ' data-pos="' + Number(pos) + '"' : '') + (s.id ? ' data-id="' + esc(s.id) + '"' : '') +
+    ' data-valor="' + esc(s.valor) + '">' + icone(s.icone, 16) +
+    '<span class="registrar-sugestao-texto">' + esc(s.valor) + '</span>' +
+    '<span class="registrar-sugestao-sub">' + esc(s.sub) + '</span></button>').join('');
+}
+
+/** Preenche a caixa de sugestões do campo em que a pessoa está digitando. */
+function mostrarSugestoes(raiz, e, u, campo) {
+  const chave = campo.getAttribute('data-sugere');
+  if (!chave || campo.readOnly) return;
+  const pos = campo.hasAttribute('data-pos') ? Number(campo.getAttribute('data-pos')) : null;
+  const caixa = raiz.querySelector('[data-sug-de="' + chave + (pos != null ? ':' + pos : '') + '"]');
+  if (caixa) caixa.innerHTML = sugestoesHTML(e, u, chave, pos, campo.value);
+}
+
+function limparSugestoes(raiz) {
+  raiz.querySelectorAll('.registrar-sugestoes').forEach((caixa) => { if (caixa.innerHTML) caixa.innerHTML = ''; });
 }
 
 /* ---- "Escrever como no grupo" (DIRECAO-3 5.4) ---- */
 
 /**
- * A caixa do topo de Registrar, para quem digita mais rápido do que toca e já tem o texto do grupo na cabeça.
- * Ela não grava nada: roda o mesmo `whatsapp.lerMensagens` do "Colar do WhatsApp" e abre a mesma conferência.
- * Em #/hoje esta caixa não entra: lá o topo é a faixa "Onde estou", e duas entradas na tela inicial confundem.
+ * A caixa do topo, para quem digita mais rápido do que toca e já tem o texto do grupo na cabeça. Ela não grava nada:
+ * roda o mesmo `whatsapp.lerMensagens` do "Colar do WhatsApp" e abre a mesma conferência.
  */
 function blocoGrupoHTML(e) {
   const texto = String(e.textoGrupo || '');
   const linhas = Math.min(4, Math.max(1, texto.split('\n').length));
-  return '<section class="registrar-bloco registrar-grupo">' + rotuloBlocoHTML('Escrever como no grupo', true) +
-    '<label class="campo-rotulo visualmente-oculto" for="reg-grupo">Escreva como no grupo</label>' +
+  const controle = '<div class="registrar-grupo-linha">' +
     '<textarea class="areatexto registrar-grupo-campo" id="reg-grupo" name="reg-grupo" rows="' + linhas + '"' +
-    ' data-campo="reg-grupo" aria-describedby="reg-grupo-ajuda" autocomplete="off" placeholder="galpão">' + esc(texto) + '</textarea>' +
-    '<div class="registrar-grupo-linha">' +
-    '<p class="campo-ajuda" id="reg-grupo-ajuda">Exemplo: galpão, ou 24/09 Andry decoração itapema centro</p>' +
-    '<button type="button" class="btn btn-secundario btn-pq registrar-grupo-ler" data-acao="reg-ler-grupo">Ler</button>' +
-    '</div></section>';
+    ' data-campo="reg-grupo" aria-describedby="reg-grupo-ajuda" autocomplete="off"' +
+    ' placeholder="16/12 08:30 instalação de trilhos BC bongô">' + esc(texto) + '</textarea>' +
+    '<button type="button" class="btn btn-secundario registrar-grupo-ler" data-acao="reg-ler-grupo">Ler</button></div>' +
+    '<p class="campo-ajuda" id="reg-grupo-ajuda">Escreva numa linha, como você mandaria no grupo. O app lê e mostra para conferir antes de gravar.</p>';
+  return '<section class="registrar-bloco registrar-grupo" data-bloco="grupo">' +
+    '<label class="registrar-rotulo" for="reg-grupo">Como no grupo</label>' +
+    '<div class="registrar-controle">' + controle + '</div></section>';
 }
 
 /** Abre a conferência com o que está na caixa. Guarda contra abrir duas vezes: o `change` do campo vem antes do clique. */
-function lerComoNoGrupo(e, u) {
+function lerComoNoGrupo(e) {
   const texto = String(e.textoGrupo || '').trim();
   if (!texto) { ui.toast('Escreva o que você mandaria no grupo', 'erro'); return; }
   if (ui.sheetAberto()) return;
@@ -2848,7 +3336,286 @@ function lerComoNoGrupo(e, u) {
   });
 }
 
-/* ---- "Quem vai" (DIRECAO-3 4.2) ---- */
+/* ---- Data: calendário do mês e o quando ---- */
+
+/**
+ * O ponto do calendário, nesta tela, marca os dias em que o carro escolhido já tem serviço; sem carro, os dias em que
+ * alguém da equipe marcada já tem. Sem carro e sem equipe, nenhum ponto: todo dia que ainda não passou pode ser
+ * escolhido, porque o grupo nunca impediu ninguém de escrever.
+ * @returns {{fn:(iso:string)=>number, legenda:string}|null}
+ */
+function cargaDoCalendario(e) {
+  const carro = carroDaRota(e);
+  const pessoas = new Set(e.cand.responsaveis || []);
+  if (!carro && !pessoas.size) return null;
+  const conta = (iso) => dados.agendamentosDoDia(iso).filter((a) => a.id !== e.editandoId && regras.statusAtivo(a.status) &&
+    (carro ? dados.veiculoReservado(a) === carro : (a.responsaveis || []).some((id) => pessoas.has(id)))).length;
+  const legenda = carro
+    ? 'O ponto marca os dias em que ' + artigoDoCarro(nomeDoVeiculo(dados.veiculoPorId(carro)) || 'carro') + ' já tem serviço.'
+    : 'O ponto marca os dias em que a equipe marcada já tem serviço.';
+  return { fn: conta, legenda };
+}
+
+function calendarioAgendarHTML(e) {
+  const carga = cargaDoCalendario(e);
+  return calendarioMesHTML(e.cand, e, { todosOsDias: true, carga: carga ? carga.fn : null }) +
+    (carga ? '<p class="cal-legenda">' + esc(carga.legenda) + '</p>' : '');
+}
+
+/** Chips de duração quando o tipo oferece mais de uma (DIRECAO 4.14), com a duração desta tela. */
+function duracoesAgendarHTML(e) {
+  const lista = regras.duracoesDoTipo(e.cand.tipoId);
+  if (lista.length < 2) return '';
+  const atual = duracaoServico(e);
+  return '<div class="agendar-duracoes" role="group" aria-label="Duração">' + lista.map((d) => {
+    const ativo = d === atual;
+    return '<button type="button" class="chip chip-escolha" data-acao="escolher-duracao" data-valor="' + d + '"' + (ativo ? ' data-ativo' : '') +
+      ' aria-pressed="' + (ativo ? 'true' : 'false') + '">' + esc(util.fmtDuracao(d)) + '</button>';
+  }).join('') + '</div>';
+}
+
+/** A coluna de horários livres da hora marcada, com o motivo ao lado de cada horário fechado, e a saída para outra hora. */
+function gavetaHorariosHTML(e) {
+  const consulta = Object.assign({}, e.cand, { horaInicio: '', horaFim: '', periodo: 'hora' });
+  const estado = { horaProvisoria: e.horaProvisoria, duracaoMin: duracaoServico(e), mostrarAssimMesmo: e.mostrarAssimMesmo };
+  return '<div class="registrar-gaveta" data-parte="horarios">' + duracoesAgendarHTML(e) +
+    colunaHorariosHTML(consulta, estado, { acao: 'reg-horario', comGesto: true }) +
+    '<div class="registrar-outra-hora"><label class="campo-rotulo" for="ag-hora-manual">Outra hora</label>' +
+    '<input class="entrada" id="ag-hora-manual" name="ag-hora-manual" type="time" step="300" data-campo="ag-hora-manual" value="' + esc(e.horaMarcada || '') + '">' +
+    '<p class="campo-ajuda">Para a hora que não está na lista, como 07:45.</p></div></div>';
+}
+
+/** Atalhos do "depois das": o fim de cada faixa do dia (almoço e fechamento) e o 17:30 que o grupo usa. */
+function atalhosDepoisDas(e) {
+  const horas = new Set(['17:30']);
+  for (const f of regras.faixasDoDia(e.cand.data, e.cand.setorId) || []) { if (f.ate) horas.add(f.ate); }
+  return Array.from(horas).filter((h) => HORA_HHMM.test(h)).sort();
+}
+
+function gavetaDepoisHTML(e) {
+  const chips = atalhosDepoisDas(e).map((h) => chipRegistrarHTML(h, 'ag-depois', h, e.horaDepois === h)).join('');
+  return '<div class="registrar-gaveta registrar-depois" data-parte="depois">' +
+    '<label class="campo-rotulo" for="ag-hora-depois">Depois de que horas</label>' +
+    '<div class="registrar-depois-linha">' +
+    '<input class="entrada" id="ag-hora-depois" name="ag-hora-depois" type="time" step="300" data-campo="ag-hora-depois" value="' + esc(e.horaDepois || '') + '">' +
+    '<div class="registrar-chips" role="group" aria-label="Horas mais comuns">' + chips + '</div></div>' +
+    '<p class="campo-ajuda">A hora fica como início aproximado: o serviço começa quando der, depois dela.</p></div>';
+}
+
+function chipsQuandoHTML(e) {
+  const hoje = util.hojeISO();
+  return dados.QUANDOS_ORDEM.filter((k) => !dados.QUANDOS[k].soHoje || e.cand.data === hoje).map((k) => {
+    const ativo = e.quando === k;
+    let rotulo = dados.QUANDOS[k].rotulo;
+    let hora = '';
+    if (k === 'hora' && ativo && e.horaMarcada) hora = e.horaMarcada;
+    if (k === 'depois_das' && ativo && e.horaDepois) hora = e.horaDepois;
+    if (k === 'depois_das' && !hora) rotulo = 'Depois das...';
+    const abre = k === 'hora' ? ' aria-expanded="' + (ativo && e.horas ? 'true' : 'false') + '"' : '';
+    return '<button type="button" class="chip-registrar" data-acao="ag-quando" data-valor="' + esc(k) + '"' + (ativo ? ' data-ativo' : '') +
+      ' aria-pressed="' + (ativo ? 'true' : 'false') + '"' + abre + '><span>' + esc(rotulo) + '</span>' +
+      (hora ? '<span class="registrar-chip-hora">' + esc(hora) + '</span>' : '') + '</button>';
+  }).join('');
+}
+
+function blocoDataHTML(e) {
+  const c = e.cand;
+  const hoje = util.hojeISO();
+  const amanha = util.addDias(hoje, 1);
+  const outroDia = !!c.data && c.data !== hoje && c.data !== amanha;
+  const atalhos = '<div class="registrar-chips" role="group" aria-label="Dia">' +
+    chipRegistrarHTML('Hoje', 'ag-dia', hoje, c.data === hoje) +
+    chipRegistrarHTML('Amanhã', 'ag-dia', amanha, c.data === amanha) +
+    '<button type="button" class="chip-registrar registrar-cal-botao" data-acao="ag-calendario"' + (outroDia ? ' data-ativo' : '') +
+    ' aria-expanded="' + (e.calendarioAberto ? 'true' : 'false') + '" aria-controls="ag-calendario">' + icone('calendario', 18) +
+    '<span>' + esc(outroDia ? util.fmtDataMedia(c.data) : 'Outro dia') + '</span></button></div>';
+  const calendario = '<div class="registrar-cal" id="ag-calendario" data-parte="calendario"' + (e.calendarioAberto ? ' data-aberto' : '') +
+    ' aria-label="Calendário do mês">' + calendarioAgendarHTML(e) + '</div>';
+  const gaveta = e.quando === 'hora' && e.horas ? gavetaHorariosHTML(e) : e.quando === 'depois_das' ? gavetaDepoisHTML(e) : '';
+  const quando = '<div class="registrar-quando">' +
+    '<div class="registrar-subrotulo" id="ag-rotulo-quando">Quando</div>' +
+    '<div class="registrar-chips" role="group" aria-labelledby="ag-rotulo-quando">' + chipsQuandoHTML(e) + '</div>' +
+    gaveta + traducaoHTML(e) + '</div>';
+  return blocoHTML('data', 'Data',
+    '<div class="registrar-data"><div class="registrar-data-dia">' + atalhos + calendario + '</div>' + quando + '</div>');
+}
+
+/* ---- Cliente, Tipo de serviço e Local ---- */
+
+function vinculoClienteHTML(e) {
+  const c = e.cand;
+  const cli = c.clienteId ? dados.clientePorId(c.clienteId) : null;
+  if (!cli) return '';
+  return '<div class="registrar-vinculo">' + icone('usuario', 16) +
+    '<span>Cliente do cadastro' + (c.endereco ? ', ' + esc(util.enderecoCurto(c.endereco)) : '') + '</span>' +
+    '<button type="button" class="btn btn-fantasma btn-pq" data-acao="ag-soltar-cliente">Desvincular</button></div>';
+}
+
+function blocoClienteAgendarHTML(e) {
+  return blocoHTML('cliente', 'Cliente',
+    entradaSugereHTML({ id: 'ag-cliente', campo: 'ag-cliente', chave: 'cliente', valor: e.clienteTexto, placeholder: 'Nome do cliente ou da empresa', somenteLeitura: !!e.cand.clienteId }) +
+    vinculoClienteHTML(e), { para: 'ag-cliente' });
+}
+
+/**
+ * Os tipos mais usados nos últimos 60 dias, cadastrados ou escritos em texto livre (no grupo o tipo é sempre texto:
+ * "instalação de trilhos", "entrega de banquetas"). Primeiro o que esta pessoa usa, depois o que todo mundo usa; se
+ * faltar histórico, a ordem do cadastro completa a lista.
+ * @returns {{tipoId:string|null, texto:string, icone:string}[]}
+ */
+function tiposMaisUsados(e, u) {
+  const permitidos = tiposPermitidos(u, e.cand.tipoId);
+  const porId = new Map(permitidos.map((t) => [t.id, t]));
+  const desde = util.addDias(util.hojeISO(), -DIAS_DE_HISTORICO);
+  const conta = new Map();
+  for (const a of repo.listar('agendamentos', (x) => x.data >= desde)) {
+    const tipo = a.tipoId ? porId.get(a.tipoId) : null;
+    if (a.tipoId && !tipo) continue;
+    const texto = tipo ? tipo.nome : String(a.tipoLivre || '').trim();
+    if (!texto) continue;
+    const chave = tipo ? 'id:' + tipo.id : 'tx:' + util.normalizar(texto).trim();
+    const item = conta.get(chave) || { tipoId: tipo ? tipo.id : null, texto, icone: tipo ? (tipo.icone || 'caixa') : '', n: 0, meus: 0 };
+    item.n += 1;
+    if (u && a.criadoPor === u.id) item.meus += 1;
+    conta.set(chave, item);
+  }
+  const saida = Array.from(conta.values()).sort((x, y) => y.meus - x.meus || y.n - x.n || x.texto.localeCompare(y.texto)).slice(0, MAX_TIPOS_CHIP);
+  for (const t of permitidos.slice().sort((x, y) => (Number(x.ordem) || 0) - (Number(y.ordem) || 0))) {
+    if (saida.length >= MAX_TIPOS_CHIP) break;
+    if (!saida.some((s) => s.tipoId === t.id)) saida.push({ tipoId: t.id, texto: t.nome, icone: t.icone || 'caixa' });
+  }
+  return saida;
+}
+
+function chipsTipoHTML(e, u) {
+  const c = e.cand;
+  const escrito = util.normalizar(e.tipoTexto || '').trim();
+  const chips = tiposMaisUsados(e, u).map((t) => {
+    const ativo = t.tipoId ? c.tipoId === t.tipoId : (!c.tipoId && !!escrito && escrito === util.normalizar(t.texto).trim());
+    return t.tipoId
+      ? chipRegistrarHTML(t.texto, 'ag-tipo', t.tipoId, ativo, icone(t.icone || 'caixa', 18))
+      : chipRegistrarHTML(t.texto, 'ag-tipo-texto', t.texto, ativo);
+  }).join('');
+  return chips + chipRegistrarHTML('Outro tipo', 'ag-outro-tipo', '', false, icone('mais', 18));
+}
+
+function blocoTipoServicoHTML(e, u) {
+  return blocoHTML('tipo', 'Tipo de serviço',
+    entradaSugereHTML({ id: 'ag-tipo-texto', campo: 'ag-tipo-texto', chave: 'tipo', valor: e.tipoTexto, placeholder: 'Instalação de trilhos, entrega' }) +
+    '<div class="registrar-chips registrar-tipos" role="group" aria-label="Tipos mais usados" data-parte="tipo-chips">' + chipsTipoHTML(e, u) + '</div>',
+    { para: 'ag-tipo-texto' });
+}
+
+function paradaHTML(p, i) {
+  const numero = i + 2;
+  const cliente = p.comCliente
+    ? entradaSugereHTML({ campo: 'ag-parada-cliente', chave: 'parada-cliente', pos: i, valor: p.clienteNome, placeholder: 'Cliente deste local', aria: 'Cliente do local ' + numero })
+    : '<button type="button" class="registrar-mais-link" data-acao="ag-parada-com-cliente" data-pos="' + i + '">' + icone('usuario', 16) +
+      '<span>Outro cliente neste local</span></button>';
+  return '<div class="registrar-parada" data-parada="' + i + '">' +
+    '<span class="registrar-parada-num" aria-hidden="true">' + numero + '</span>' +
+    '<div class="registrar-parada-campos">' +
+    entradaSugereHTML({ campo: 'ag-parada-local', chave: 'parada-local', pos: i, valor: p.localTexto, placeholder: 'Prédio, bairro ou cidade', aria: 'Local ' + numero }) +
+    cliente + '</div>' +
+    '<button type="button" class="btn-icone" data-acao="ag-parada-tirar" data-pos="' + i + '" aria-label="Tirar o local ' + numero + '">' + icone('x', 20) + '</button></div>';
+}
+
+function blocoLocalHTML(e) {
+  const paradas = e.paradas || [];
+  const principal = '<div class="registrar-parada registrar-parada-principal"' + (paradas.length ? ' data-numerada' : '') + '>' +
+    (paradas.length ? '<span class="registrar-parada-num" aria-hidden="true">1</span>' : '') +
+    '<div class="registrar-parada-campos">' +
+    entradaSugereHTML({ id: 'ag-local', campo: 'ag-local', chave: 'local', valor: e.localTexto, placeholder: 'Prédio, bairro, cidade ou rua e número' }) +
+    '</div></div>';
+  const mais = paradas.length < MAX_PARADAS
+    ? '<button type="button" class="registrar-mais-link" data-acao="ag-parada-mais">' + icone('mais', 16) + '<span>Mais um local</span></button>'
+    : '';
+  return blocoHTML('local', 'Local', principal + paradas.map(paradaHTML).join('') + mais, { para: 'ag-local' });
+}
+
+/* ---- Veículo, carona e sequência na rota ---- */
+
+/** O estado de um carro no dia e na hora escolhidos, em duas medidas: a do chip e a da linha de detalhe. */
+function estadoDoCarro(v, d, e) {
+  if (!d || d.estado === 'livre') {
+    const noDia = regras.rotaDoCarro(v.id, e.cand.data).filter((t) => t.agendamento.id !== e.editandoId).length;
+    return { tom: 'livre', curto: 'Livre', longo: noDia ? 'Livre nesse horário. Tem ' + plural(noDia, 'serviço', 'serviços') + ' em outra hora do dia.' : '' };
+  }
+  if (d.estado === 'indisponivel') return { tom: 'fora', curto: 'Indisponível', longo: 'Indisponível: ' + d.comTexto };
+  const outro = d.comId ? servico(d.comId) : null;
+  const quem = outro ? dados.nomeDosResponsaveis(outro) : '';
+  const livre = d.livreApartirDe ? ' Livre a partir das ' + d.livreApartirDe + '.' : '';
+  if (d.estado === 'ocupado') {
+    return { tom: 'uso', curto: quem ? 'Com ' + quem : 'Em uso', longo: 'Em uso' + (quem ? ' com ' + quem : '') + ': ' + d.comTexto + '.' + livre };
+  }
+  return { tom: 'uso', curto: 'Horário colado', longo: d.comTexto + '.' + livre };
+}
+
+function opcaoCarroHTML(op) {
+  return '<button type="button" class="registrar-carro" data-acao="' + esc(op.acao) + '"' + (op.id ? ' data-id="' + esc(op.id) + '"' : '') +
+    (op.ativo ? ' data-ativo' : '') + (op.tom ? ' data-tom="' + esc(op.tom) + '"' : '') + ' aria-pressed="' + (op.ativo ? 'true' : 'false') + '">' +
+    (op.marca || '') + '<span class="registrar-carro-corpo"><span class="registrar-carro-nome">' + esc(op.nome) + '</span>' +
+    '<span class="registrar-carro-estado">' + esc(op.estado) + '</span></span></button>';
+}
+
+/** "Encaixar depois de": a rota do carro no dia, para o serviço novo entrar logo depois de um deles (ordem, não hora). */
+function sequenciaHTML(e) {
+  const rota = rotaParaEncaixe(e);
+  if (!rota.length) return '';
+  const c = e.cand;
+  const carona = e.carroModo === 'carona';
+  const titulo = carona ? 'Vai junto em qual serviço' : 'Encaixar depois de';
+  const linha = (id, numero, texto, sub) => {
+    const ativo = (c.depoisDeId || '') === id;
+    return '<button type="button" class="registrar-seq" role="radio" aria-checked="' + (ativo ? 'true' : 'false') + '"' + (ativo ? ' data-ativo' : '') +
+      ' data-acao="ag-sequencia" data-id="' + esc(id) + '">' +
+      '<span class="registrar-seq-num" aria-hidden="true">' + esc(numero) + '</span>' +
+      '<span class="registrar-seq-corpo"><span class="registrar-seq-titulo">' + esc(texto) + '</span>' +
+      (sub ? '<span class="registrar-seq-sub">' + esc(sub) + '</span>' : '') + '</span></button>';
+  };
+  const itens = rota.map((t) => linha(t.agendamento.id, String(t.posicao), tituloServico(t.agendamento),
+    [dados.rotuloQuando(t.agendamento), t.equipeTexto].filter(Boolean).join(', ')));
+  const nenhum = linha('', '', carona ? 'Ainda não sei' : 'Sem ordem definida', carona ? '' : 'Entra na rota pela hora');
+  const v = dados.veiculoPorId(carroDaRota(e));
+  return '<div class="registrar-sequencia"><div class="registrar-subrotulo" id="ag-rotulo-seq">' + esc(titulo) + '</div>' +
+    '<p class="registrar-nota">' + esc(maiusculaInicial(artigoDoCarro(nomeDoVeiculo(v) || 'carro')) + ' já tem ' + plural(rota.length, 'serviço', 'serviços') + ' neste dia.') + '</p>' +
+    '<div class="registrar-seq-lista" role="radiogroup" aria-labelledby="ag-rotulo-seq">' + nenhum + itens.join('') + '</div></div>';
+}
+
+function blocoVeiculoHTML(e, disp) {
+  const c = e.cand;
+  const estados = (disp && disp.veiculos) || {};
+  const frota = dados.veiculosAtivos();
+  let detalhe = '';
+  const carros = frota.map((v) => {
+    const ativo = e.carroModo === 'carro' && c.veiculoId === v.id;
+    const est = estadoDoCarro(v, estados[v.id], e);
+    if (ativo && est.longo) detalhe = '<p class="registrar-nota registrar-carro-detalhe" data-tom="' + esc(est.tom) + '">' + esc(nomeDoVeiculo(v) + ': ' + est.longo) + '</p>';
+    return opcaoCarroHTML({
+      acao: 'ag-carro', id: v.id, ativo, tom: est.tom, nome: nomeDoVeiculo(v), estado: est.curto,
+      marca: '<span class="registrar-bolinha ' + classeCarro(v) + '" aria-hidden="true"></span>'
+    });
+  }).join('');
+  /* Carro que veio escrito e não casou com a frota (registro colado do grupo): continua valendo até a pessoa trocar. */
+  const solto = e.carroModo === 'texto' && String(c.veiculoTexto || '').trim()
+    ? opcaoCarroHTML({ acao: 'ag-carro-texto', ativo: true, nome: c.veiculoTexto, estado: 'Fora da frota cadastrada' })
+    : '';
+  const semCarro = opcaoCarroHTML({ acao: 'ag-sem-carro', ativo: e.carroModo === 'sem', nome: 'Sem carro', estado: 'Não usa carro da loja' });
+  const carona = opcaoCarroHTML({ acao: 'ag-carona', ativo: e.carroModo === 'carona', nome: 'De carona', estado: 'Vai em outro carro, sem reservar' });
+  let qualCarona = '';
+  if (e.carroModo === 'carona') {
+    const chips = frota.map((v) => chipRegistrarHTML(nomeDoVeiculo(v), 'ag-carona-carro', v.id, !!c.carona && c.carona.veiculoId === v.id,
+      '<span class="registrar-bolinha ' + classeCarro(v) + '" aria-hidden="true"></span>')).join('');
+    qualCarona = '<div class="registrar-carona"><div class="registrar-subrotulo" id="ag-rotulo-carona">Carona em qual carro</div>' +
+      '<div class="registrar-chips" role="group" aria-labelledby="ag-rotulo-carona">' + chips + '</div>' +
+      '<p class="registrar-nota">Carona não reserva o carro: ele continua livre para outro serviço.</p></div>';
+  }
+  return blocoHTML('veiculo', 'Veículo',
+    '<div class="registrar-carros" role="group" aria-label="Frota">' + carros + solto + semCarro + carona + '</div>' +
+    detalhe + qualCarona + sequenciaHTML(e));
+}
+
+/* ---- Equipe ---- */
 
 /** Os pedaços de `responsavelTexto`: quem vai e não está no cadastro, um por vírgula. */
 function pedacosSemCadastro(texto) {
@@ -2864,33 +3631,6 @@ function chipPessoaHTML(conteudo, rotulo, acaoRemover, valor, classe) {
     '<span class="chip-pessoa-nome">' + esc(rotulo) + '</span>' + remover + '</span>';
 }
 
-/**
- * O bloco "Quem vai": chips de quem já está, mais o botão que abre a folha de busca. Dupla é a regra no grupo
- * (seis assinaturas de dupla em vinte e duas mensagens), então acrescentar gente precisa estar na tela, não
- * escondido em "Mais opções". Quem tem `criarServico: 'proprios'` não pode se tirar: a validação de salvarServico
- * exige a própria pessoa em `responsaveis`, e a tela respeita a mesma regra em vez de deixar errar.
- */
-function blocoQuemVaiHTML(e, u) {
-  const c = e.cand;
-  const travado = dados.pode('criarServico', u) === 'proprios' && u ? u.id : '';
-  const chips = (c.responsaveis || []).map((id) => {
-    const p = dados.usuarioPorId(id);
-    if (!p) return '';
-    const nome = nomeCurtoDe(p.nome);
-    return chipPessoaHTML(ui.avatar(p, { tamanho: 'pq' }), nome, id === travado ? '' : 'reg-tirar-pessoa', id, '');
-  }).join('');
-  const livres = pedacosSemCadastro(c.responsavelTexto)
-    .map((t) => chipPessoaHTML(icone('usuario', 16), t, 'reg-tirar-texto', t, 'chip-pessoa-livre')).join('');
-  const equipe = c.equipeId ? dados.equipePorId(c.equipeId) : null;
-  const chipEquipe = equipe ? chipPessoaHTML(icone('usuarios', 16), equipe.apelido || equipe.nome, '', '', '') : '';
-  const mais = '<button type="button" class="chip-registrar registrar-quem-mais" data-acao="reg-quem">' +
-    icone('mais', 18) + '<span>Alguém</span></button>';
-  return '<section class="registrar-bloco">' + rotuloBlocoHTML('Quem vai') +
-    '<div class="registrar-quem" role="group" aria-label="Quem vai">' + chips + livres + chipEquipe + mais + '</div>' +
-    (travado ? '<p class="registrar-nota registrar-quem-nota">' + esc('Você fica no registro: é o seu.') + '</p>' : '') +
-    '</section>';
-}
-
 /** Casa a busca por nome inteiro, primeiro nome e apelido, tudo sem acento (a mesma régua de whatsapp.js). */
 function pessoaCasaBusca(p, filtro) {
   if (!filtro) return true;
@@ -2898,250 +3638,239 @@ function pessoaCasaBusca(p, filtro) {
   return formas.some((f) => util.normalizar(f).includes(filtro));
 }
 
-/**
- * A folha de "Quem vai": busca por nome, primeiro nome e apelido, com quem é do setor do tipo escolhido em cima,
- * e o escape "Não achei quem eu quero" no fim, que grava em `responsavelTexto`. Conta compartilhada não aparece:
- * ela não é pessoa e nunca é responsável sozinha (DIRECAO-3 6.2).
- */
-function abrirFolhaQuemVai(e, u, aoMudar) {
-  const c = e.cand;
-  const travado = dados.pode('criarServico', u) === 'proprios' && u ? u.id : '';
-  const estado = { busca: '', livre: false, texto: '' };
-  const linha = (p) => {
-    const ativo = (c.responsaveis || []).includes(p.id);
-    const fixo = p.id === travado;
-    const apelidos = (Array.isArray(p.apelidos) ? p.apelidos : []).join(', ');
-    return '<button type="button" data-acao="quem-alternar" data-id="' + esc(p.id) + '" role="checkbox"' +
-      ' aria-checked="' + (ativo ? 'true' : 'false') + '"' + (ativo ? ' data-ativo' : '') + (fixo ? ' disabled' : '') + '>' +
-      ui.avatar(p) + '<div class="pessoa-corpo"><div class="pessoa-nome"><span>' + esc(p.nome) + '</span></div>' +
-      '<div class="pessoa-cargo">' + esc([p.cargo || '', apelidos].filter(Boolean).join(', ')) + '</div></div>' +
-      '<span class="caixa-marcar"' + (ativo ? ' data-ativo' : '') + ' aria-hidden="true">' + icone('check', 16) + '</span></button>';
-  };
-  const corpo = () => {
-    const filtro = util.normalizar(String(estado.busca || '').trim());
-    const todos = dados.usuariosAtivos().filter((p) => !p.contaCompartilhada);
-    const campo = todos.filter((p) => p.campo);
-    const doSetor = c.setorId ? campo.filter((p) => (p.setores || []).includes(c.setorId)) : [];
-    const outros = campo.filter((p) => !doSetor.includes(p));
-    const demais = todos.filter((p) => !p.campo);
-    const filtrar = (lista) => lista.filter((p) => pessoaCasaBusca(p, filtro));
-    const grupo = (titulo, lista) => (lista.length
-      ? '<div class="chips-grupo-titulo">' + esc(titulo) + '</div><div class="lista-pessoas">' + lista.map(linha).join('') + '</div>'
-      : '');
-    const listas = grupo(c.setorId ? dados.setorPorId(c.setorId).nome : '', filtrar(doSetor)) +
-      grupo('Pessoas de campo', filtrar(outros)) + grupo('Mais pessoas', filtrar(demais));
-    const nada = listas ? '' : '<p class="registrar-nota">Ninguém com esse nome. Use o campo de baixo.</p>';
-    const escape = estado.livre
-      ? '<div class="campo registrar-campo"><label class="campo-rotulo" for="quem-livre">Quem vai, em texto</label>' +
-        '<input class="entrada" id="quem-livre" name="quem-livre" type="text" data-campo="quem-livre" autocomplete="off"' +
-        ' value="' + esc(estado.texto) + '" placeholder="Marcelo"></div>' +
-        '<button type="button" class="btn btn-secundario" data-acao="quem-gravar-livre">Acrescentar</button>'
-      : '<button type="button" class="registrar-mais-link" data-acao="quem-livre">' + icone('mais', 16) +
-        '<span>Não achei quem eu quero</span></button>';
-    return '<div class="busca">' + icone('busca', 20, 'busca-icone') +
-      '<input class="entrada" type="search" data-campo="quem-busca" value="' + esc(estado.busca) + '"' +
-      ' placeholder="Buscar por nome ou apelido" aria-label="Buscar pessoa" autocomplete="off"></div>' +
-      listas + nada + '<div class="registrar-quem-escape">' + escape + '</div>';
-  };
-  const { el } = ui.abrirSheet({ titulo: 'Quem vai', corpo: '<div data-parte="quem">' + corpo() + '</div>' });
-  const pintar = (focoBusca) => {
-    const caixa = el.querySelector('[data-parte="quem"]');
-    if (!caixa) return;
-    caixa.innerHTML = corpo();
-    if (!focoBusca) return;
-    const campo = caixa.querySelector('[data-campo="quem-busca"]');
-    if (campo) { campo.focus(); try { campo.setSelectionRange(estado.busca.length, estado.busca.length); } catch (erro) { /* ignora */ } }
-  };
-  ui.delegar(el, '[data-acao]', 'click', (acao, alvo) => {
-    if (acao === 'quem-alternar') {
-      const id = alvo.getAttribute('data-id');
-      if (!id || id === travado) return;
-      c.responsaveis = (c.responsaveis || []).includes(id)
-        ? (c.responsaveis || []).filter((x) => x !== id)
-        : unicos((c.responsaveis || []).concat(id));
-      garantirAutor(e, u);
-      pintar(false);
-      if (typeof aoMudar === 'function') aoMudar();
-    } else if (acao === 'quem-livre') {
-      estado.livre = true;
-      pintar(false);
-      const campo = el.querySelector('[data-campo="quem-livre"]');
-      if (campo) campo.focus();
-    } else if (acao === 'quem-gravar-livre') {
-      const texto = String(estado.texto || '').trim();
-      if (!texto) return;
-      c.responsavelTexto = pedacosSemCadastro(c.responsavelTexto).concat(texto).join(', ');
-      estado.texto = '';
-      estado.livre = false;
-      pintar(false);
-      if (typeof aoMudar === 'function') aoMudar();
-    }
-  });
-  ui.delegar(el, '[data-campo]', 'input', (acao, alvo) => {
-    const campo = alvo.getAttribute('data-campo');
-    if (campo === 'quem-busca') { estado.busca = alvo.value; pintar(true); }
-    if (campo === 'quem-livre') { estado.texto = alvo.value; }
-  });
-}
-
-function sugestoesClienteHTML(e) {
-  const c = e.cand;
-  if (c.clienteId) {
-    const cli = dados.clientePorId(c.clienteId);
-    if (!cli) return '';
-    return '<div class="registrar-vinculo">' + icone('usuario', 16) +
-      '<span>Vinculado a ' + esc(cli.nome) + (c.endereco ? ', ' + esc(util.enderecoCurto(c.endereco)) : '') + '</span>' +
-      '<button type="button" class="btn btn-fantasma btn-pq" data-acao="reg-soltar-cliente">Desvincular</button></div>';
+/** Quantas vezes cada pessoa foi marcada nos últimos 60 dias: quem mais vai a serviço aparece primeiro nos chips. */
+function usoDasPessoas(e) {
+  if (e._usoPessoas) return e._usoPessoas;
+  const desde = util.addDias(util.hojeISO(), -DIAS_DE_HISTORICO);
+  const mapa = new Map();
+  for (const a of repo.listar('agendamentos', (x) => x.data >= desde)) {
+    for (const id of a.responsaveis || []) mapa.set(id, (mapa.get(id) || 0) + 1);
   }
-  const texto = String(e.clienteTexto || '').trim();
-  if (texto.length < 2) return '';
-  const achados = dados.clientesPorTexto(texto, MAX_SUGESTOES_CLIENTE);
-  if (!achados.length) return '';
-  return '<div class="registrar-sugestoes">' + achados.map((cli) => {
-    const end = (cli.enderecos || [])[0];
-    const onde = end ? ', ' + util.enderecoCurto(end) : '';
-    return '<button type="button" class="registrar-sugestao" data-acao="reg-vincular-cliente" data-id="' + esc(cli.id) + '">' +
-      icone('usuario', 16) + '<span>Vincular a ' + esc(cli.nome + onde) + '</span></button>';
-  }).join('') + '</div>';
+  e._usoPessoas = mapa;
+  return mapa;
 }
 
-function blocoQuemOndeHTML(e) {
-  const cliente = '<div class="campo registrar-campo">' +
-    '<label class="campo-rotulo" for="reg-cliente">Cliente</label>' +
-    '<input class="entrada" id="reg-cliente" name="reg-cliente" type="text" data-campo="reg-cliente" autocomplete="off"' +
-    ' value="' + esc(e.clienteTexto || '') + '" placeholder="Nome de quem vai receber"' + (e.cand.clienteId ? ' readonly' : '') + '>' +
-    '<div data-parte="sugestoes-cliente">' + sugestoesClienteHTML(e) + '</div></div>';
-  const local = '<div class="campo registrar-campo">' +
-    '<label class="campo-rotulo" for="reg-local">Local</label>' +
-    '<input class="entrada" id="reg-local" name="reg-local" type="text" data-campo="reg-local" autocomplete="off"' +
-    ' value="' + esc(e.localTexto || '') + '" placeholder="Endereço, bairro ou referência"></div>';
-  return '<section class="registrar-bloco">' + rotuloBlocoHTML('Para quem e onde', true) + cliente + local + '</section>';
+/**
+ * Quem aparece em chip: com busca, todo mundo que casa por nome ou apelido; sem busca, quem agenda (para marcar a si
+ * mesmo em um toque), quem mais vai a serviço e quem já está marcado. A ordem não muda quando alguém é marcado.
+ */
+function pessoasDaEquipe(e, u) {
+  const todos = dados.usuariosAtivos();
+  const filtro = util.normalizar(String(e.equipeBusca || '')).trim();
+  if (filtro) return { lista: todos.filter((p) => pessoaCasaBusca(p, filtro)), total: todos.length, filtrado: true };
+  if (e.equipeTodos) return { lista: todos, total: todos.length, filtrado: false };
+  const uso = usoDasPessoas(e);
+  const ordenados = todos.slice().sort((x, y) => (uso.get(y.id) || 0) - (uso.get(x.id) || 0) || Number(!!y.campo) - Number(!!x.campo) || util.porNome(x, y));
+  let lista = ordenados.slice(0, MAX_PESSOAS_CHIP);
+  const eu = u ? todos.find((p) => p.id === u.id) : null;
+  if (eu && !lista.some((p) => p.id === eu.id)) lista = [eu].concat(lista.slice(0, MAX_PESSOAS_CHIP - 1));
+  const marcados = new Set(e.cand.responsaveis || []);
+  for (const p of todos) if (marcados.has(p.id) && !lista.some((x) => x.id === p.id)) lista.push(p);
+  return { lista, total: todos.length, filtrado: false };
 }
 
-function blocoCarroHTML(e) {
+function chipsEquipeHTML(e, u) {
+  const { lista, total, filtrado } = pessoasDaEquipe(e, u);
+  const marcados = new Set(e.cand.responsaveis || []);
+  const chips = lista.map((p) => {
+    const ativo = marcados.has(p.id);
+    const nome = (dados.nomeNaEquipe(p) || nomeCurtoDe(p.nome)) + (u && p.id === u.id ? ' (você)' : '');
+    const detalhe = [p.cargo || ''].concat(Array.isArray(p.apelidos) ? p.apelidos : []).filter(Boolean).join(', ');
+    return '<button type="button" class="chip-registrar registrar-pessoa" data-acao="ag-pessoa" data-id="' + esc(p.id) + '"' +
+      (ativo ? ' data-ativo' : '') + ' aria-pressed="' + (ativo ? 'true' : 'false') + '"' + (detalhe ? ' title="' + esc(detalhe) + '"' : '') + '>' +
+      ui.avatar(p, { tamanho: 'pq' }) + '<span>' + esc(nome) + '</span></button>';
+  }).join('');
+  const vazio = filtrado && !lista.length ? '<p class="registrar-nota">Ninguém com esse nome ou apelido. Use "Não achei quem eu quero".</p>' : '';
+  const todas = !filtrado && (e.equipeTodos || total > lista.length)
+    ? '<button type="button" class="registrar-mais-link" data-acao="ag-equipe-todos" aria-expanded="' + (e.equipeTodos ? 'true' : 'false') + '">' +
+      icone(e.equipeTodos ? 'cima' : 'baixo', 16) + '<span>' + esc(e.equipeTodos ? 'Mostrar menos' : 'Ver todas as ' + total + ' pessoas') + '</span></button>'
+    : '';
+  return '<div class="registrar-chips">' + chips + '</div>' + vazio + todas;
+}
+
+/**
+ * A linha que diz o que a escolha de equipe significa. Quem agenda e não está na equipe está despachando: a tela avisa,
+ * e avisa que as pessoas marcadas recebem o aviso com o botão "Ciente", que é o que substitui a menção com @.
+ */
+function notaEquipeHTML(e, u, disp) {
   const c = e.cand;
-  const chips = dados.veiculosAtivos().map((v) => {
-    const bolinha = '<span class="registrar-bolinha ' + classeCarro(v) + '" aria-hidden="true"></span>';
-    return chipRegistrarHTML(v.apelido || v.nome, 'reg-carro', v.id, c.veiculoId === v.id, bolinha);
-  }).join('') + chipRegistrarHTML('Sem carro', 'reg-sem-carro', '', !c.veiculoId && !!c.semCarroConfirmado);
-  return '<section class="registrar-bloco">' + rotuloBlocoHTML('Carro', true) +
-    '<div class="registrar-chips" role="group" aria-label="Carro">' + chips + '</div></section>';
+  const ids = dados.equipeDoServico({ responsaveis: c.responsaveis, equipeId: c.equipeId });
+  const livres = pedacosSemCadastro(c.responsavelTexto);
+  if (!ids.length && !livres.length) return '<p class="registrar-nota">Ninguém marcado. Toque em quem vai fazer o serviço.</p>';
+  const nomeDe = (id) => dados.nomeNaEquipe(id) || nomeCurto(id);
+  let principal;
+  if (u && ids.includes(u.id)) {
+    const outros = ids.filter((id) => id !== u.id).map(nomeDe).concat(livres);
+    principal = '<p class="registrar-nota">' + esc(outros.length ? 'Você vai com ' + listarNomes(outros) + '.' : 'Você vai neste serviço.') + '</p>';
+  } else {
+    const avisados = ids.map(nomeDe).filter(Boolean);
+    const resto = avisados.length
+      ? listarNomes(avisados) + (avisados.length > 1 ? ' recebem o aviso e marcam Ciente.' : ' recebe o aviso e marca Ciente.')
+      : 'Quem não está no cadastro não recebe aviso pelo app.';
+    principal = '<p class="registrar-nota registrar-despacho">' + icone('info', 16) +
+      '<span><strong>Você está agendando para outra pessoa.</strong> ' + esc(resto) + '</span></p>';
+  }
+  const pessoas = (disp && disp.pessoas) || {};
+  const ocupados = ids.map((id) => {
+    const d = pessoas[id];
+    if (!d || d.estado === 'livre') return '';
+    if (d.estado === 'ocupado') return nomeDe(id) + ' já tem serviço nesse horário: ' + d.comTexto + '.';
+    if (d.estado === 'folga') return nomeDe(id) + ' está de folga neste dia.';
+    return '';
+  }).filter(Boolean).slice(0, 3)
+    .map((t) => '<p class="registrar-nota registrar-ocupado">' + icone('alerta', 16) + '<span>' + esc(t) + '</span></p>').join('');
+  return principal + ocupados;
 }
 
-/* ---- Mais opções (3.5) ---- */
-
-function linhaRecursoHTML(e) {
+function blocoEquipeHTML(e, u, disp) {
   const c = e.cand;
-  const texto = textoRecurso({
-    veiculoId: c.veiculoId, equipeId: c.equipeId, responsaveis: c.responsaveis, semCarroConfirmado: c.semCarroConfirmado
-  }) || 'a definir';
-  return '<div class="agendar-recurso">' + icone('caminhao', 18) +
-    '<span>Vai com <span class="agendar-recurso-nome">' + esc(texto) + '</span></span>' +
-    '<button type="button" class="btn btn-secundario btn-pq" data-acao="reg-trocar-recurso">Trocar</button></div>';
+  const equipe = c.equipeId ? dados.equipePorId(c.equipeId) : null;
+  const fixos = (equipe ? chipPessoaHTML(icone('usuarios', 16), equipe.apelido || equipe.nome, 'ag-tirar-equipe', equipe.id, '') : '') +
+    pedacosSemCadastro(c.responsavelTexto).map((t) => chipPessoaHTML(icone('usuario', 16), t, 'ag-tirar-texto', t, 'chip-pessoa-livre')).join('');
+  const escape = e.equipeLivreAberto
+    ? '<div class="registrar-equipe-livre"><label class="campo-rotulo" for="ag-equipe-livre">Quem vai e não está no cadastro</label>' +
+      '<div class="registrar-grupo-linha"><input class="entrada" id="ag-equipe-livre" name="ag-equipe-livre" type="text" data-campo="ag-equipe-livre"' +
+      ' autocomplete="off" enterkeyhint="done" value="' + esc(e.equipeLivreTexto || '') + '" placeholder="Nome de quem vai">' +
+      '<button type="button" class="btn btn-secundario" data-acao="ag-equipe-livre-gravar">Acrescentar</button></div></div>'
+    : '<button type="button" class="registrar-mais-link" data-acao="ag-equipe-livre">' + icone('mais', 16) + '<span>Não achei quem eu quero</span></button>';
+  return blocoHTML('equipe', 'Equipe',
+    '<div class="busca registrar-equipe-busca">' + icone('busca', 20, 'busca-icone') +
+    '<input class="entrada" id="ag-equipe-busca" name="ag-equipe-busca" type="search" data-campo="ag-equipe-busca" value="' + esc(e.equipeBusca || '') + '"' +
+    ' placeholder="Buscar nome ou apelido" autocomplete="off"></div>' +
+    '<div data-parte="equipe-chips">' + chipsEquipeHTML(e, u) + '</div>' +
+    (fixos ? '<div class="registrar-quem">' + fixos + '</div>' : '') +
+    '<div class="registrar-equipe-escape">' + escape + '</div>' +
+    '<div data-parte="equipe-nota">' + notaEquipeHTML(e, u, disp) + '</div>', { para: 'ag-equipe-busca' });
 }
 
-function maisOpcoesHTML(e, u) {
-  if (!e.maisOpcoes) return '<div data-parte="mais"></div>';
-  const c = e.cand;
-  const proprios = dados.pode('criarServico', u) === 'proprios';
-  const bruta = analisarConflitos(c, u, { justificativa: e.justificativa, pedido: e.pedido }, null);
-  /* No registro do colaborador o conflito nunca bloqueia nem pede justificativa (3.4), então a faixa entra com
-     severidade de aviso: as linhas e as alternativas em um toque continuam, o pedágio sai. */
-  const analise = Object.assign({}, bruta, { sev: bruta.sev ? 'aviso' : bruta.sev });
-  e.ultimasAlternativas = analise.alternativas;
-  /* Desde a v4 quem vai é o bloco "Quem vai" da própria tela (DIRECAO-3 4.2). Aqui fica só a equipe, que é
-     escala e não pessoa; repetir a lista de gente nos dois lugares seria a mesma informação duas vezes. */
-  const quem = proprios ? '' : equipesHTML(e, disponibilidadeDe(c));
-  const obs = '<div class="campo registrar-campo">' +
-    '<label class="campo-rotulo" for="reg-obs">Observações</label>' +
-    '<textarea class="areatexto" id="reg-obs" name="reg-obs" rows="3" data-campo="reg-obs"' +
-    ' placeholder="Acesso, elevador, portaria, produto">' + esc(c.obs || '') + '</textarea></div>';
-  const link = '<button type="button" class="agendar-link" data-acao="reg-formulario">' + icone('direita', 18) +
-    '<span>Abrir no formulário completo</span></button>';
-  return '<div data-parte="mais"><section class="registrar-bloco registrar-mais-bloco">' + rotuloBlocoHTML('Mais opções') +
-    linhaRecursoHTML(e) + (e.horas ? '' : duracoesHTML(e)) + quem + obs + link + '</section>' +
-    '<div data-parte="faixa">' + faixaConflitoHTML(analise, u, e) + '</div></div>';
+/* ---- Status e observações ---- */
+
+function blocoStatusHTML(e) {
+  if (e.editandoId) {
+    const a = servico(e.editandoId);
+    return blocoHTML('status', 'Status',
+      '<div class="registrar-chips">' + (a ? ui.chip(dados.rotuloSimples(a.status), '', 'info') : '') + '</div>' +
+      '<p class="registrar-nota">O status muda no próprio serviço, com um toque, e não aqui.</p>');
+  }
+  const hoje = e.cand.data === util.hojeISO();
+  const andamento = e.statusInicial === 'em_andamento';
+  const chips = chipRegistrarHTML(dados.STATUS_SIMPLES.agendado.rotulo, 'ag-status', 'agendado', !andamento) +
+    '<button type="button" class="chip-registrar" data-acao="ag-status" data-valor="em_andamento"' + (andamento ? ' data-ativo' : '') +
+    ' aria-pressed="' + (andamento ? 'true' : 'false') + '"' + (hoje ? '' : ' disabled') + '><span>' +
+    esc(dados.STATUS_SIMPLES.em_andamento.rotulo) + '</span></button>';
+  const nota = andamento
+    ? 'Já nasce em andamento, como quando o grupo posta com "agora".'
+    : hoje
+      ? 'Nasce a realizar. Em andamento é para o que começa agora.'
+      : 'Nasce a realizar. Em andamento só vale para serviço de hoje.';
+  return blocoHTML('status', 'Status',
+    '<div class="registrar-chips">' + chips + '</div><p class="registrar-nota">' + esc(nota) + '</p>');
+}
+
+function blocoObsAgendarHTML(e) {
+  if (!e.obsAberta) {
+    return '<div class="registrar-extra"><button type="button" class="registrar-mais-link" data-acao="ag-obs">' + icone('mais', 16) +
+      '<span>Observação</span></button></div>';
+  }
+  return blocoHTML('obs', 'Observação',
+    '<textarea class="areatexto" id="ag-obs" name="ag-obs" rows="3" data-campo="ag-obs"' +
+    ' placeholder="Acesso, portaria, o que levar">' + esc(e.cand.obs || '') + '</textarea>', { para: 'ag-obs' });
 }
 
 /* ---- Rodapé e gravação ---- */
 
-/** Só data e "o que vou fazer" seguram o botão. Nada mais bloqueia quem está avisando (DIRECAO-2 3.4). */
-function faltasRegistrar(e) {
+/** Só a data e o tipo de serviço seguram o botão; a hora só é cobrada de quem escolheu um quando que pede hora. */
+function faltasAgendar(e) {
   const c = e.cand;
   const faltas = [];
-  if (!c.data) faltas.push('Escolha o dia');
-  if (!c.tipoId && !String(e.tipoTexto || '').trim()) faltas.push('Escreva o que vai fazer');
+  if (!c.data) faltas.push('Escolha a data');
+  if (e.quando === 'hora' && !e.horaMarcada) faltas.push('Escolha a hora marcada');
+  if (e.quando === 'depois_das' && !e.horaDepois) faltas.push('Diga depois de que horas');
+  if (!c.tipoId && !String(e.tipoTexto || '').trim()) faltas.push('Escreva o tipo de serviço');
   return faltas;
 }
 
-function resumoRegistrarHTML(e) {
+function resumoAgendar(e) {
   const c = e.cand;
-  const faltas = faltasRegistrar(e);
+  const faltas = faltasAgendar(e);
   if (faltas.length) return { texto: faltas[0], tom: '' };
-  const partes = [util.rotuloDia(c.data).toLowerCase()];
-  partes.push(c.periodo === 'hora' ? 'às ' + c.horaInicio : dados.PERIODOS[c.periodo].curto);
-  partes.push(dados.nomeDoServico({ tipoId: c.tipoId, tipoLivre: e.tipoTexto }));
-  const tipo = c.tipoId ? dados.tipoPorId(c.tipoId) : null;
-  if (tipo && tipo.precisaVeiculo === 'sim' && !c.veiculoId) partes.push('sem carro definido');
-  return { texto: partes.join(', '), tom: 'ok' };
+  const partes = [util.rotuloDia(c.data).toLowerCase(), dados.rotuloQuando(c).toLowerCase(), dados.nomeDoServico({ tipoId: c.tipoId, tipoLivre: e.tipoTexto })];
+  const carro = c.carona ? dados.textoDaCarona(c) : nomeDoVeiculo(c.veiculoId ? dados.veiculoPorId(c.veiculoId) : null);
+  if (carro) partes.push(carro);
+  if (!dados.equipeDoServico(c).length && !pedacosSemCadastro(c.responsavelTexto).length) partes.push('sem equipe');
+  return { texto: maiusculaInicial(partes.filter(Boolean).join(', ')), tom: 'ok' };
 }
 
 function rodapeRegistrarHTML(e) {
-  const faltas = faltasRegistrar(e);
-  const resumo = resumoRegistrarHTML(e);
-  return '<button type="button" class="registrar-mais-link" data-acao="reg-mais" aria-expanded="' + (e.maisOpcoes ? 'true' : 'false') + '">' +
-    icone(e.maisOpcoes ? 'cima' : 'baixo', 16) + '<span>' + (e.maisOpcoes ? 'Menos opções' : 'Mais opções') + '</span></button>' +
-    '<span class="registrar-motivo"' + (resumo.tom ? ' data-tom="' + resumo.tom + '"' : '') + ' aria-live="polite">' + esc(resumo.texto) + '</span>' +
-    '<button type="button" class="btn btn-primario registrar-gravar" data-acao="reg-gravar"' + (faltas.length ? ' disabled' : '') + '>Registrar</button>';
-}
-
-/* ---- Confirmação no lugar (3.7) ---- */
-
-function confirmacaoHTML(e) {
-  const a = servico(e.criadoId);
-  if (!a) return avisoHTML('O registro não foi encontrado depois de gravar.');
-  const quando = util.rotuloDia(a.data) + ', ' + (a.horaAproximada ? rotuloQuando(a).toLowerCase() : util.fmtIntervalo(a.horaInicio, a.horaFim));
-  const linha = [quando, dados.nomeDoServico(a), dados.nomeDoCliente(a)].filter(Boolean).join(', ');
-  const temHoje = ui.rotaRegistrada('#/hoje');
-  const links = [
-    '<button type="button" class="agendar-link" data-acao="reg-copiar-grupo">' + icone('copiar', 18) + '<span>Copiar para o grupo</span></button>',
-    '<button type="button" class="agendar-link" data-acao="reg-outro">' + icone('mais', 18) + '<span>Registrar outro</span></button>',
-    '<button type="button" class="agendar-link" data-acao="reg-ver">' + icone('direita', 18) +
-      '<span>' + (temHoje ? 'Ver em Hoje' : 'Ver o registro') + '</span></button>'
-  ].join('');
-  return '<div class="registrar-fim">' +
-    '<div class="registrar-fim-marca">' + icone('check', 24) + '</div>' +
-    '<div class="registrar-fim-titulo">Registrado</div>' +
-    '<p class="registrar-fim-linha">' + esc(linha) + '</p>' +
-    '<div class="agendar-links">' + links + '</div></div>';
+  const faltas = faltasAgendar(e);
+  const resumo = resumoAgendar(e);
+  const cancelar = e.editandoId ? '<button type="button" class="btn btn-fantasma registrar-cancelar" data-acao="ag-cancelar">Voltar sem salvar</button>' : '';
+  return '<span class="registrar-motivo"' + (resumo.tom ? ' data-tom="' + resumo.tom + '"' : '') + ' aria-live="polite">' + esc(resumo.texto) + '</span>' + cancelar +
+    '<button type="button" class="btn btn-primario registrar-gravar" data-acao="ag-gravar"' + (faltas.length ? ' disabled' : '') + '>' +
+    (e.editandoId ? 'Salvar' : 'Agendar') + '</button>';
 }
 
 /* ---- Tela ---- */
 
 function registrarHTML(e, u) {
-  if (e.fim) return '<div class="registrar"><div class="registrar-cartao">' + confirmacaoHTML(e) + '</div></div>';
-  const largo = e.calendario || e.horas;
+  const c = e.cand;
   const restaurado = e.restaurado
     ? '<p class="registrar-nota registrar-rascunho">Rascunho restaurado. ' +
       '<button type="button" class="registrar-mais-link" data-acao="reg-limpar">Começar do zero</button></p>'
     : '';
-  return '<div class="registrar"' + (largo ? ' data-largo' : '') + '><div class="registrar-cartao">' +
-    '<div class="registrar-corpo">' + restaurado +
-    blocoGrupoHTML(e) + blocoQuandoRegistrarHTML(e) + blocoOQueHTML(e, u) + blocoQuemVaiHTML(e, u) +
-    blocoQuemOndeHTML(e) + blocoCarroHTML(e) + maisOpcoesHTML(e, u) +
+  const editando = e.editandoId
+    ? '<p class="registrar-nota registrar-rascunho">Você está corrigindo um serviço já agendado. Se o dia ou a hora mudarem, a equipe é avisada de novo.</p>'
+    : '';
+  const disp = c.data && c.horaInicio && c.horaFim && min(c.horaFim) > min(c.horaInicio)
+    ? regras.disponibilidadeRecursos(c.data, c.horaInicio, c.horaFim, { ignorarId: e.editandoId || null })
+    : null;
+  return '<div class="registrar"' + (e.editandoId ? ' data-editando' : '') + '><div class="registrar-cartao">' +
+    '<div class="registrar-corpo">' + restaurado + editando +
+    (e.editandoId ? '' : blocoGrupoHTML(e)) +
+    blocoDataHTML(e) + blocoClienteAgendarHTML(e) + blocoTipoServicoHTML(e, u) + blocoLocalHTML(e) +
+    blocoVeiculoHTML(e, disp) + blocoEquipeHTML(e, u, disp) + blocoStatusHTML(e) + blocoObsAgendarHTML(e) +
     (e.avisoGravacao ? avisoHTML(e.avisoGravacao) : '') +
     '</div>' +
     '<div class="registrar-rodape" data-parte="rodape">' + rodapeRegistrarHTML(e) + '</div>' +
     '</div></div>';
 }
 
-function renderRegistrar(raiz, e, u) {
-  const caixa = raiz.querySelector('[data-parte="registrar"]');
-  if (caixa) caixa.innerHTML = registrarHTML(e, u);
-  rolarHorarios(raiz);
+/** O controle em foco, para o foco voltar ao mesmo lugar depois de redesenhar a tela (teclado e leitor de tela). */
+function seletorDoFoco(raiz) {
+  const el = document.activeElement;
+  if (!el || !raiz.contains(el)) return '';
+  const attr = (v) => String(v).replace(/["\\]/g, '\\$&');
+  if (el.id) return '[id="' + attr(el.id) + '"]';
+  const acao = el.getAttribute('data-acao');
+  if (!acao) return '';
+  let seletor = '[data-acao="' + attr(acao) + '"]';
+  for (const nome of ['data-valor', 'data-id', 'data-pos']) {
+    if (el.hasAttribute(nome)) seletor += '[' + nome + '="' + attr(el.getAttribute(nome)) + '"]';
+  }
+  return seletor;
 }
 
-/** Atualiza só o rodapé: usado enquanto a pessoa digita, para o foco e o cursor não saltarem. */
+/**
+ * Redesenha a tela e devolve o foco: ao controle pedido em `focar` (um seletor, ou vários em ordem de preferência; vale
+ * o primeiro que estiver visível), senão ao controle que estava em foco antes.
+ */
+function renderRegistrar(raiz, e, u, focar) {
+  const caixa = raiz.querySelector('[data-parte="registrar"]');
+  if (!caixa) return;
+  const pedidos = [].concat(focar || []).filter(Boolean);
+  const candidatos = pedidos.length ? pedidos : [seletorDoFoco(raiz)].filter(Boolean);
+  caixa.innerHTML = registrarHTML(e, u);
+  rolarHorarios(raiz);
+  for (const seletor of candidatos) {
+    let alvo = null;
+    try { alvo = raiz.querySelector(seletor); } catch (erro) { alvo = null; }
+    if (!alvo || alvo.disabled || alvo.offsetParent === null) continue;
+    try { alvo.focus({ preventScroll: !pedidos.length }); } catch (erro) { /* ignora */ }
+    return;
+  }
+}
+
+/** Atualiza só o rodapé e a linha de tradução: usado enquanto a pessoa digita, para o foco e o cursor não saltarem. */
 function atualizarRodapeRegistrar(raiz, e) {
   const rodape = raiz.querySelector('[data-parte="rodape"]');
   if (rodape) rodape.innerHTML = rodapeRegistrarHTML(e);
@@ -3149,255 +3878,413 @@ function atualizarRodapeRegistrar(raiz, e) {
   if (traducao) traducao.outerHTML = traducaoHTML(e);
 }
 
-/** Candidato pronto para salvarServico: os pares id mais texto resolvidos como manda a DIRECAO-2 2.2. */
-function candidatoRegistrar(e) {
+/**
+ * Candidato pronto para salvarServico: os pares id mais texto resolvidos (DIRECAO-2 2.2), o quando com as horas do
+ * momento do toque (é aí que "agora" vira hora), as paradas limpas e o carro conforme o modo escolhido.
+ */
+function candidatoAgendar(e, u) {
+  aplicarQuando(e);
   const c = e.cand;
-  const tipo = c.tipoId ? dados.tipoPorId(c.tipoId) : null;
   const texto = String(e.tipoTexto || '').trim();
+  let tipo = c.tipoId ? dados.tipoPorId(c.tipoId) : null;
+  /* O nome escrito igual ao de um tipo do cadastro vira o tipo cadastrado, que traz setor, duração e checklist. */
+  if (!tipo && texto) {
+    const alvo = util.normalizar(texto).trim();
+    tipo = tiposPermitidos(u, null).find((t) => util.normalizar(t.nome).trim() === alvo) || null;
+  }
   const local = String(e.localTexto || '').trim();
   /* O endereço do cliente vinculado só continua valendo enquanto a pessoa não reescreve o local à mão. */
-  const enderecoVale = !!c.endereco && local === util.enderecoTexto(c.endereco);
+  const enderecoVale = !!c.clienteId && !!c.endereco && local === util.enderecoTexto(c.endereco);
+  const paradas = (e.paradas || [])
+    .map((p) => ({ localTexto: String(p.localTexto || '').trim(), clienteNome: p.comCliente ? String(p.clienteNome || '').trim() : '' }))
+    .filter((p) => p.localTexto || p.clienteNome);
+  const modo = e.carroModo;
+  const carona = modo === 'carona' && c.carona && c.carona.veiculoId ? { veiculoId: c.carona.veiculoId } : null;
   return Object.assign({}, c, {
     tipoId: tipo ? tipo.id : null,
-    tipoLivre: tipo && texto === tipo.nome ? '' : texto,
+    /* Sem tipo do cadastro, o setor que o registro já tinha continua (o leitor do grupo empresta o setor de um tipo parecido). */
+    setorId: tipo ? (c.tipoId === tipo.id && c.setorId ? c.setorId : tipo.setorPadrao) : (c.setorId || null),
+    tipoLivre: tipo && util.normalizar(texto).trim() === util.normalizar(tipo.nome).trim() ? '' : texto,
     clienteNome: c.clienteId ? '' : String(e.clienteTexto || '').trim(),
     endereco: enderecoVale ? c.endereco : null,
     enderecoAConfirmar: false,
     localTexto: enderecoVale ? '' : local,
-    origem: 'app'
+    paradas,
+    veiculoId: modo === 'carro' ? c.veiculoId || null : null,
+    carona,
+    /* "De carona" sem dizer em qual carro fica escrito no veículo, como o grupo escreve, e não reserva nada. */
+    veiculoTexto: modo === 'texto' ? String(c.veiculoTexto || '').trim() : (modo === 'carona' && !carona ? 'carona' : ''),
+    semCarroConfirmado: modo === 'sem',
+    depoisDeId: c.depoisDeId || null,
+    origem: e.editandoId ? (c.origem || 'app') : 'app'
   });
 }
 
-function gravarRegistro(e, u, raiz) {
-  const r = salvarServico(candidatoRegistrar(e), { acaoAuditoria: 'registro_rapido' });
+function gravarAgendamento(e, u, raiz) {
+  const faltas = faltasAgendar(e);
+  if (faltas.length) { ui.toast(faltas[0], 'erro'); return; }
+  const cand = candidatoAgendar(e, u);
+  const r = e.editandoId
+    ? salvarServico(cand, { id: e.editandoId })
+    : salvarServico(cand, { acaoAuditoria: 'registro_rapido', status: e.statusInicial === 'em_andamento' ? 'em_andamento' : null });
   if (!r.ok) {
-    e.erros = {};
-    for (const x of r.erros) if (!e.erros[x.campo]) e.erros[x.campo] = x.mensagem;
     e.avisoGravacao = r.erros[0].mensagem;
     ui.toast(r.erros[0].mensagem, 'erro');
     renderRegistrar(raiz, e, u);
     return;
   }
-  e.criadoId = r.agendamento.id;
-  e.avisoGravacao = '';
-  e.fim = true;
-  e.restaurado = false;
+  if (e.editandoId) {
+    registrarAtivo = null;
+    ui.toast('Alterações salvas');
+    ui.voltar();
+    return;
+  }
+  /* A tela volta em branco por baixo da folha de confirmação, no mesmo dia: quem agenda na véspera costuma postar
+     vários serviços do dia seguinte, um atrás do outro. */
   limparRascunho(u);
-  renderRegistrar(raiz, e, u);
-  ui.toastDesfazer('Registrado', { ms: 5000, aoDesfazer: () => desfazerRegistro(r.agendamento.id) });
+  const novo = criarEstadoAgendar(e.query, e.chave, u, { semRascunho: true });
+  if (cand.data >= util.hojeISO()) { novo.cand.data = cand.data; novo.mes = util.inicioMes(cand.data); aplicarQuando(novo); }
+  registrarAtivo = novo;
+  renderRegistrar(raiz, novo, u);
+  abrirConfirmacaoAgendado(r.agendamento.id, r.conflitos || []);
 }
 
 /**
- * Desfaz um registro recém-criado: remove o documento e os avisos que ele gerou, e deixa a linha na auditoria.
- * Só vale na janela de 5 segundos do toast, e só para quem acabou de criar.
+ * Desfaz um agendamento recém-criado: tira o serviço da sequência da rota, remove o documento e os avisos que ele
+ * gerou, e deixa a linha na auditoria. Só existe na folha de confirmação, para quem acabou de criar.
  */
 function desfazerRegistro(id) {
   const a = servico(id);
   if (!a) return;
+  if (a.depoisDeId || repo.listar('agendamentos', (x) => x.depoisDeId === id).length) regras.inserirNaSequencia(id, null);
   repo.transacao(() => {
-    auditarServico(a, 'status_desfeito', { motivo: 'Registro desfeito e removido' });
+    auditarServico(a, 'status_desfeito', { motivo: 'Agendamento desfeito e removido' });
     for (const n of repo.listar('notificacoes', (x) => x.link === '#/servico/' + id)) repo.remover('notificacoes', n.id);
     repo.remover('agendamentos', id);
   });
-  ui.toast('Registro desfeito');
-  if (registrarAtivo && registrarAtivo.criadoId === id) {
-    registrarAtivo.criadoId = null;
-    registrarAtivo.fim = false;
-    ui.rerender();
+  ui.toast('Agendamento desfeito');
+  ui.rerender();
+}
+
+/* ---- Folha de confirmação ---- */
+
+/** Para onde vai o "Ver no dia": a tela Hoje quando o serviço é de hoje, senão o dia no Calendário. */
+function rotaDoDia(iso) {
+  if (iso === util.hojeISO() && ui.rotaRegistrada('#/hoje')) return '#/hoje';
+  const dia = '#/agenda/dia/' + iso;
+  if (ui.rotaRegistrada(dia)) return dia;
+  return ui.rotaRegistrada('#/servicos/proximos') ? '#/servicos/proximos' : '#/hoje';
+}
+
+function confirmacaoHTML(id, u, conflitos) {
+  const a = servico(id);
+  if (!a) return avisoHTML('O agendamento não foi encontrado depois de gravar.');
+  const titulo = tituloServico(a);
+  /* "Amanhã, quarta, 16/12, primeiro horário": o mesmo texto da linha de tradução da tela, sem repetir o dia da semana
+     quando a data não é hoje nem amanhã. */
+  const hoje = util.hojeISO();
+  const quando = maiusculaInicial((a.data === hoje ? ['Hoje'] : a.data === util.addDias(hoje, 1) ? ['Amanhã'] : [])
+    .concat(diaDaSemanaCurto(a.data), util.fmtData(a.data).slice(0, 5), textoDoQuando(a)).join(', '));
+  const equipe = dados.cientesDe(a);
+  const livres = pedacosSemCadastro(a.responsavelTexto);
+  const avisados = equipe.filter((p) => !p.dispensa).map((p) => p.nome);
+  let nota;
+  if (!equipe.length && !livres.length) {
+    nota = '<div class="registrar-fim-aviso">' + icone('alerta', 16) + '<span>Ninguém foi marcado na equipe.</span>' +
+      '<button type="button" class="btn btn-secundario btn-pq" data-acao="fim-sou-eu">Sou eu que vou</button></div>';
+  } else if (avisados.length) {
+    nota = '<p class="registrar-nota">' + esc(listarNomes(avisados) + (avisados.length > 1 ? ' receberam o aviso e podem marcar Ciente.' : ' recebeu o aviso e pode marcar Ciente.')) + '</p>';
+  } else {
+    nota = '';
+  }
+  const graves = (conflitos || []).filter((k) => k.severidade !== 'aviso').slice(0, 2)
+    .map((k) => '<p class="registrar-nota registrar-ocupado">' + icone('alerta', 16) + '<span>' + esc(textoConflito(k)) + '</span></p>').join('');
+  /* A prévia sai sem o pino; a mensagem copiada leva o pino no título, como o grupo reconhece. */
+  const mensagem = ponte.mensagemDoServico(a, Object.assign(contextoDaMensagem(a), { pino: false }));
+  return '<div class="registrar-fim">' +
+    '<div class="registrar-fim-topo"><span class="registrar-fim-marca">' + icone('check', 22) + '</span>' +
+    '<div><div class="registrar-fim-titulo">' + esc(titulo) + '</div><p class="registrar-fim-linha">' + esc(quando) + '</p></div></div>' +
+    nota + graves +
+    '<div class="registrar-subrotulo">Mensagem para o grupo</div>' +
+    '<pre class="registrar-fim-msg" tabindex="0">' + esc(mensagem) + '</pre>' +
+    '<div class="registrar-fim-acoes">' +
+    '<button type="button" class="btn btn-primario" data-acao="fim-copiar">' + icone('copiar', 18) + '<span>Copiar para o grupo</span></button>' +
+    '<button type="button" class="btn btn-secundario" data-acao="fim-outro">' + icone('mais', 18) + '<span>Agendar outro</span></button>' +
+    '<button type="button" class="btn btn-secundario" data-acao="fim-ver">' + icone('calendario', 18) + '<span>Ver no dia</span></button>' +
+    '</div>' +
+    '<button type="button" class="registrar-mais-link registrar-fim-desfazer" data-acao="fim-desfazer">Agendei errado, desfazer</button>' +
+    '</div>';
+}
+
+/**
+ * A folha que fecha o agendamento: o que ficou gravado, a mensagem no formato do grupo (com a linha Equipe) pronta
+ * para copiar, "Agendar outro" e "Ver no dia". O app copia e avisa; não abre o WhatsApp nem manda nada sozinho.
+ */
+function abrirConfirmacaoAgendado(id, conflitos) {
+  const u = usuarioAtual();
+  const { el, fechar } = ui.abrirSheet({ titulo: 'Agendado', corpo: '<div data-parte="fim">' + confirmacaoHTML(id, u, conflitos) + '</div>' });
+  const pintar = () => { const caixa = el.querySelector('[data-parte="fim"]'); if (caixa) caixa.innerHTML = confirmacaoHTML(id, u, conflitos); };
+  ui.delegar(el, '[data-acao]', 'click', (acao) => {
+    if (acao.startsWith('ui:')) return;
+    const a = servico(id);
+    if (acao === 'fim-copiar') { copiarParaGrupo(id); return; }
+    if (acao === 'fim-outro') { fechar(); return; }
+    if (acao === 'fim-ver') { fechar(); ui.irPara(rotaDoDia(a ? a.data : util.hojeISO())); return; }
+    if (acao === 'fim-desfazer') { fechar(); desfazerRegistro(id); return; }
+    if (acao === 'fim-sou-eu' && a && u) {
+      const r = salvarServico({ responsaveis: unicos((a.responsaveis || []).concat(u.id)) }, { id });
+      if (!r.ok) ui.toast(r.erros[0].mensagem, 'erro');
+      pintar();
+    }
+  });
+}
+
+/* ---- Ações e campos ---- */
+
+/** Liga um tipo do cadastro ao candidato: setor, duração e checklist vêm dele. */
+function escolherTipo(e, tipo) {
+  e.cand.tipoId = tipo.id;
+  e.cand.setorId = tipo.setorPadrao;
+  e.tipoTexto = tipo.nome;
+  e.duracaoMin = 0;
+  aplicarQuando(e);
+}
+
+function soltarTipo(e, texto) {
+  e.cand.tipoId = null;
+  e.cand.setorId = null;
+  e.tipoTexto = texto;
+  e.duracaoMin = 0;
+  aplicarQuando(e);
+}
+
+function vincularCliente(e, id) {
+  const cli = dados.clientePorId(id);
+  if (!cli) return;
+  const c = e.cand;
+  c.clienteId = cli.id;
+  e.clienteTexto = cli.nome;
+  const end = (cli.enderecos || [])[0];
+  if (end && !String(e.localTexto || '').trim()) {
+    c.endereco = snapshotEndereco(end);
+    e.localTexto = util.enderecoTexto(c.endereco);
   }
 }
 
-/** Ações da tela Registrar. Devolve true quando tratou. */
+/** Troca o modo do carro limpando o que era do modo anterior; tocar de novo no que já está escolhido desmarca. */
+function escolherCarro(e, modo, id) {
+  const c = e.cand;
+  const mesmo = e.carroModo === modo && (modo !== 'carro' || c.veiculoId === id);
+  c.veiculoId = null;
+  c.semCarroConfirmado = false;
+  c.veiculoTexto = '';
+  if (modo !== 'carona' || mesmo) c.carona = null;
+  e.carroModo = mesmo ? '' : modo;
+  if (!mesmo && modo === 'carro') c.veiculoId = id;
+  if (!mesmo && modo === 'sem') c.semCarroConfirmado = true;
+  aplicarQuando(e);
+}
+
+/** Aplica uma sugestão tocada ao campo de onde ela saiu. */
+function aplicarSugestao(e, el) {
+  const chave = el.getAttribute('data-chave');
+  const valor = el.getAttribute('data-valor') || '';
+  const id = el.getAttribute('data-id') || '';
+  const pos = Number(el.getAttribute('data-pos'));
+  const parada = (e.paradas || [])[pos];
+  if (chave === 'cliente') {
+    if (id) vincularCliente(e, id);
+    else { e.clienteTexto = valor; e.cand.clienteId = null; }
+    return '#ag-tipo-texto';
+  }
+  if (chave === 'tipo') {
+    const tipo = id ? dados.tipoPorId(id) : null;
+    if (tipo) escolherTipo(e, tipo); else soltarTipo(e, valor);
+    return '#ag-local';
+  }
+  if (chave === 'local') { e.localTexto = valor; return '#ag-local'; }
+  if (chave === 'parada-local' && parada) parada.localTexto = valor;
+  if (chave === 'parada-cliente' && parada) parada.clienteNome = valor;
+  return '';
+}
+
+/** Ações da tela Agendar. Devolve true quando tratou. */
 function acaoRegistrar(acao, el, e, u, raiz) {
   const c = e.cand;
   const valor = el.getAttribute('data-valor');
   const id = el.getAttribute('data-id');
-  const feito = () => { e.avisoGravacao = ''; guardarRascunho(e, u); renderRegistrar(raiz, e, u); };
-  /* Calendário e coluna de horários: as mesmas ações do formulário avançado (escolher-dia, mês, mostrar assim mesmo). */
-  if (tratarAcaoQuando(acao, el, c, e)) {
-    if (acao === 'escolher-dia') { e.calendario = false; e.horas = c.periodo === 'hora'; anunciarDia(c, e); }
-    aplicarPeriodo(e);
-    feito();
+  const pos = Number(el.getAttribute('data-pos'));
+  const feito = (focar) => { e.avisoGravacao = ''; guardarRascunho(e, u); renderRegistrar(raiz, e, u, focar); };
+  if (ACOES_DO_CALENDARIO.has(acao)) {
+    tratarAcaoQuando(acao, el, c, e);
+    if (acao === 'escolher-dia') { e.calendarioAberto = false; aplicarQuando(e); anunciarDia(e); feito(['.cal-dia[data-escolhido]', '[data-acao="ag-calendario"]']); return true; }
+    feito(acao === 'mostrar-assim-mesmo' ? '' : '[data-acao="' + acao + '"]');
     return true;
   }
   switch (acao) {
-    case 'reg-dia':
+    case 'ag-dia':
       c.data = valor;
       e.mes = util.inicioMes(valor);
-      e.calendario = false;
+      e.calendarioAberto = false;
       e.horaProvisoria = '';
-      if (c.periodo === 'hora') { c.horaInicio = ''; c.horaFim = ''; }
-      aplicarPeriodo(e);
+      aplicarQuando(e);
       feito();
       return true;
-    case 'reg-calendario':
-      e.calendario = !e.calendario;
-      if (e.calendario) e.horas = false;
-      feito();
+    case 'ag-calendario':
+      e.calendarioAberto = !e.calendarioAberto;
+      renderRegistrar(raiz, e, u);
       return true;
-    case 'reg-periodo':
-      c.periodo = valor;
-      e.horas = false;
-      aplicarPeriodo(e);
-      feito();
-      return true;
-    case 'reg-hora-exata':
-      /* Vindo de um período, a hora começa no primeiro horário livre do dia, não no início da faixa. */
-      if (c.periodo !== 'hora') { c.horaInicio = ''; c.horaFim = ''; c.periodo = 'hora'; e.horas = true; } else { e.horas = !e.horas; }
-      e.calendario = false;
-      aplicarPeriodo(e);
+    case 'ag-quando': {
+      if (!dados.QUANDOS[valor]) return true;
+      if (valor === 'hora') e.horas = e.quando === 'hora' ? !e.horas : !e.horaMarcada;
+      else e.horas = false;
+      e.quando = valor;
       e.horaProvisoria = '';
-      feito();
+      /* "Agora" é o serviço que já começa: o status acompanha, a menos que a pessoa já tenha escolhido o status à mão. */
+      if (!e.statusTocado && !e.editandoId) e.statusInicial = valor === 'agora' ? 'em_andamento' : 'agendado';
+      aplicarQuando(e);
+      feito(valor === 'depois_das' && !e.horaDepois ? '#ag-hora-depois' : '');
       return true;
+    }
     case 'reg-horario':
       e.horaProvisoria = e.horaProvisoria === valor ? '' : valor;
       renderRegistrar(raiz, e, u);
       return true;
-    case 'confirmar-horario': {
-      const duracao = duracaoEmVigor(c, e);
-      c.horaInicio = valor;
-      c.horaFim = fimPorDuracao(valor, duracao);
-      marcarHoraExata(c);
+    case 'confirmar-horario':
+      e.horaMarcada = valor;
       e.horaProvisoria = '';
       e.horas = false;
-      feito();
+      aplicarQuando(e);
+      feito('[data-acao="ag-quando"][data-valor="hora"]');
       return true;
-    }
     case 'escolher-duracao':
       e.duracaoMin = Number(valor) || 0;
-      aplicarPeriodo(e);
+      aplicarQuando(e);
       feito();
       return true;
-    case 'reg-tipo': {
+    case 'ag-depois':
+      e.horaDepois = HORA_HHMM.test(valor || '') ? valor : '';
+      aplicarQuando(e);
+      feito();
+      return true;
+    case 'ag-tipo': {
       const tipo = dados.tipoPorId(valor);
       if (!tipo) return true;
-      const mesmo = c.tipoId === tipo.id;
-      c.tipoId = mesmo ? null : tipo.id;
-      c.setorId = mesmo ? null : tipo.setorPadrao;
-      e.tipoTexto = mesmo ? '' : tipo.nome;
-      e.duracaoMin = 0;
-      aplicarPeriodo(e);
+      if (c.tipoId === tipo.id) soltarTipo(e, ''); else escolherTipo(e, tipo);
       feito();
       return true;
     }
-    case 'reg-outro-tipo':
+    case 'ag-tipo-texto': {
+      const mesmo = !c.tipoId && util.normalizar(e.tipoTexto || '').trim() === util.normalizar(valor || '').trim();
+      soltarTipo(e, mesmo ? '' : String(valor || ''));
+      feito();
+      return true;
+    }
+    case 'ag-outro-tipo':
       abrirFolhaTipos(e, u, () => feito());
+      return true;
+    case 'ag-sugestao':
+      feito(aplicarSugestao(e, el));
+      return true;
+    case 'ag-soltar-cliente':
+      c.clienteId = null;
+      c.endereco = null;
+      feito('#ag-cliente');
+      return true;
+    case 'ag-parada-mais':
+      if (e.paradas.length < MAX_PARADAS) e.paradas.push({ localTexto: '', clienteNome: '', comCliente: false });
+      feito('[data-campo="ag-parada-local"][data-pos="' + (e.paradas.length - 1) + '"]');
+      return true;
+    case 'ag-parada-tirar':
+      e.paradas.splice(pos, 1);
+      feito('[data-acao="ag-parada-mais"]');
+      return true;
+    case 'ag-parada-com-cliente':
+      if (e.paradas[pos]) e.paradas[pos].comCliente = true;
+      feito('[data-campo="ag-parada-cliente"][data-pos="' + pos + '"]');
+      return true;
+    case 'ag-carro':
+      escolherCarro(e, 'carro', id);
+      feito();
+      return true;
+    case 'ag-sem-carro':
+      escolherCarro(e, 'sem', null);
+      feito();
+      return true;
+    case 'ag-carona':
+      escolherCarro(e, 'carona', null);
+      feito();
+      return true;
+    case 'ag-carro-texto':
+      escolherCarro(e, 'texto', null);
+      feito();
+      return true;
+    case 'ag-carona-carro':
+      c.carona = c.carona && c.carona.veiculoId === valor ? null : { veiculoId: valor };
+      aplicarQuando(e);
+      feito();
+      return true;
+    case 'ag-sequencia':
+      c.depoisDeId = id || null;
+      feito();
+      return true;
+    case 'ag-pessoa':
+      if (!id) return true;
+      c.responsaveis = (c.responsaveis || []).includes(id) ? c.responsaveis.filter((x) => x !== id) : unicos((c.responsaveis || []).concat(id));
+      feito();
+      return true;
+    case 'ag-tirar-texto':
+      c.responsavelTexto = pedacosSemCadastro(c.responsavelTexto).filter((x) => x !== valor).join(', ');
+      feito('#ag-equipe-busca');
+      return true;
+    case 'ag-tirar-equipe':
+      c.equipeId = null;
+      feito('#ag-equipe-busca');
+      return true;
+    case 'ag-equipe-todos':
+      e.equipeTodos = !e.equipeTodos;
+      renderRegistrar(raiz, e, u);
+      return true;
+    case 'ag-equipe-livre':
+      e.equipeLivreAberto = true;
+      renderRegistrar(raiz, e, u, '#ag-equipe-livre');
+      return true;
+    case 'ag-equipe-livre-gravar': {
+      const campo = raiz.querySelector('#ag-equipe-livre');
+      const texto = String(campo ? campo.value : e.equipeLivreTexto || '').replace(/,/g, ' ').trim();
+      if (!texto) return true;
+      c.responsavelTexto = unicos(pedacosSemCadastro(c.responsavelTexto).concat(texto)).join(', ');
+      e.equipeLivreTexto = '';
+      e.equipeLivreAberto = false;
+      feito('[data-acao="ag-equipe-livre"]');
+      return true;
+    }
+    case 'ag-status':
+      e.statusInicial = valor === 'em_andamento' && c.data === util.hojeISO() ? 'em_andamento' : 'agendado';
+      e.statusTocado = true;
+      feito();
+      return true;
+    case 'ag-obs':
+      e.obsAberta = true;
+      renderRegistrar(raiz, e, u, '#ag-obs');
+      return true;
+    case 'ag-gravar':
+      gravarAgendamento(e, u, raiz);
+      return true;
+    case 'ag-cancelar':
+      registrarAtivo = null;
+      ui.voltar();
       return true;
     case 'reg-ler-grupo': {
       const area = raiz.querySelector('[data-campo="reg-grupo"]');
       if (area) e.textoGrupo = area.value;
-      lerComoNoGrupo(e, u);
-      return true;
-    }
-    case 'reg-quem':
-      abrirFolhaQuemVai(e, u, () => feito());
-      return true;
-    case 'reg-tirar-pessoa': {
-      const alvo = valor || id;
-      if (dados.pode('criarServico', u) === 'proprios' && u && alvo === u.id) {
-        ui.toast('Você precisa estar neste registro', 'erro');
-        return true;
-      }
-      c.responsaveis = (c.responsaveis || []).filter((x) => x !== alvo);
-      feito();
-      return true;
-    }
-    case 'reg-tirar-texto':
-      c.responsavelTexto = pedacosSemCadastro(c.responsavelTexto).filter((x) => x !== valor).join(', ');
-      feito();
-      return true;
-    case 'reg-vincular-cliente': {
-      const cli = dados.clientePorId(id);
-      if (!cli) return true;
-      c.clienteId = cli.id;
-      e.clienteTexto = cli.nome;
-      const end = (cli.enderecos || [])[0];
-      if (end && !String(e.localTexto || '').trim()) {
-        c.endereco = snapshotEndereco(end);
-        e.localTexto = util.enderecoTexto(c.endereco);
-      }
-      feito();
-      return true;
-    }
-    case 'reg-soltar-cliente':
-      c.clienteId = null;
-      c.endereco = null;
-      feito();
-      return true;
-    case 'reg-carro':
-      c.veiculoId = c.veiculoId === valor ? null : valor;
-      if (c.veiculoId) c.semCarroConfirmado = false;
-      feito();
-      return true;
-    case 'reg-sem-carro':
-      c.semCarroConfirmado = !c.semCarroConfirmado || !!c.veiculoId;
-      if (c.semCarroConfirmado) c.veiculoId = null;
-      feito();
-      return true;
-    case 'reg-gravar':
-      gravarRegistro(e, u, raiz);
-      return true;
-    case 'reg-mais':
-      e.maisOpcoes = !e.maisOpcoes;
-      salvarPrefRegistrar(u, { maisOpcoes: e.maisOpcoes });
-      renderRegistrar(raiz, e, u);
-      return true;
-    case 'reg-trocar-recurso':
-      abrirTrocarRecurso(e, () => { fixarRecurso(e); garantirAutor(e, u); feito(); });
-      return true;
-    case 'escolher-equipe':
-      alternarEquipe(c, id);
-      garantirAutor(e, u);
-      feito();
-      return true;
-    case 'alternar-pessoa':
-      c.responsaveis = (c.responsaveis || []).includes(id) ? c.responsaveis.filter((x) => x !== id) : unicos((c.responsaveis || []).concat(id));
-      garantirAutor(e, u);
-      feito();
-      return true;
-    case 'mais-pessoas': {
-      e.maisPessoas = !e.maisPessoas;
-      const lista = raiz.querySelector('[data-parte="lista-pessoas"]');
-      if (lista) lista.innerHTML = listaPessoasHTML(e); else renderRegistrar(raiz, e, u);
-      return true;
-    }
-    case 'escolher-carro':
-    case 'aplicar-carro-sugerido':
-      c.veiculoId = c.veiculoId === id ? null : id;
-      if (c.veiculoId) c.semCarroConfirmado = false;
-      feito();
-      return true;
-    case 'aplicar-alternativa': {
-      const alt = (e.ultimasAlternativas || []).find((x) => x.id === valor);
-      if (!alt) return true;
-      Object.assign(c, alt.mudancas);
-      if (alt.mudancas.horaInicio) marcarHoraExata(c);
-      feito();
-      return true;
-    }
-    case 'reg-formulario': {
-      const query = ui.montarQuery({
-        tipo: c.tipoId, data: c.data, inicio: c.horaInicio, fim: c.horaFim,
-        cliente: c.clienteId, veiculo: c.veiculoId, equipe: c.equipeId
-      });
-      ui.irPara('#/servico/novo' + query);
+      lerComoNoGrupo(e);
       return true;
     }
     case 'reg-limpar':
       limparRascunho(u);
-      registrarAtivo = null;
-      ui.irPara('#/registrar', { substituir: true });
-      return true;
-    case 'reg-copiar-grupo':
-      copiarParaGrupo(e.criadoId);
-      return true;
-    case 'reg-outro':
-      limparRascunho(u);
-      registrarAtivo = null;
-      ui.irPara('#/registrar', { substituir: true });
-      return true;
-    case 'reg-ver':
-      ui.irPara(ui.rotaRegistrada('#/hoje') ? '#/hoje' : '#/servico/' + e.criadoId);
+      registrarAtivo = criarEstadoAgendar(e.query, e.chave, u, { semRascunho: true });
+      renderRegistrar(raiz, registrarAtivo, u);
       return true;
     case 'colar-grupo':
       abrirColarDoWhatsApp({ aoGravar: () => { registrarAtivo = null; } });
@@ -3407,77 +4294,77 @@ function acaoRegistrar(acao, el, e, u, raiz) {
   }
 }
 
-/** Anúncio do dia escolhido para quem usa leitor de tela (DIRECAO-2, seção 7): a data por extenso e quantos horários livres. */
-function anunciarDia(c, e) {
-  if (!c.data) return;
-  const livres = regras.horariosLivres(c.data, candidatoDeConsulta(c, e), opcoesDeConsulta(c, e)).filter((x) => x.estado === 'livre').length;
-  ui.anunciar(util.fmtDataExtensa(c.data) + ', ' + plural(livres, 'horário livre', 'horários livres'));
-}
-
-/** Quem tem 'proprios' nunca sai do próprio registro: a regra de 2.5 é validada na gravação, então a tela a respeita. */
-function garantirAutor(e, u) {
-  if (!u || dados.pode('criarServico', u) !== 'proprios') return;
-  if (!(e.cand.responsaveis || []).includes(u.id)) e.cand.responsaveis = unicos((e.cand.responsaveis || []).concat(u.id));
+/** Anúncio do dia escolhido para quem usa leitor de tela: a data por extenso e o que ficou marcado. */
+function anunciarDia(e) {
+  if (!e.cand.data) return;
+  ui.anunciar(util.fmtDataExtensa(e.cand.data) + ', ' + textoDoQuando(e.cand, { agora: true }));
 }
 
 /** Campos de texto da tela. Atualiza só o que precisa, para o cursor não saltar. */
-function campoRegistrar(el, evento, e, u, raiz) {
+function campoRegistrar(el, e, u, raiz) {
   const campo = el.getAttribute('data-campo');
   const valor = el.value;
-  if (evento !== 'input') return;
+  const pos = Number(el.getAttribute('data-pos'));
   switch (campo) {
-    case 'reg-tipo-texto':
+    case 'ag-tipo-texto': {
       e.tipoTexto = valor;
       /* Digitar por cima desfaz o vínculo com o tipo cadastrado: o que ficar vai em tipoLivre. */
-      if (e.cand.tipoId && valor !== (dados.tipoPorId(e.cand.tipoId) || {}).nome) { e.cand.tipoId = null; e.cand.setorId = null; }
+      if (e.cand.tipoId && valor !== (dados.tipoPorId(e.cand.tipoId) || {}).nome) { e.cand.tipoId = null; e.cand.setorId = null; e.duracaoMin = 0; aplicarQuando(e); }
+      const chips = raiz.querySelector('[data-parte="tipo-chips"]');
+      if (chips) chips.innerHTML = chipsTipoHTML(e, u);
       atualizarRodapeRegistrar(raiz, e);
-      guardarRascunho(e, u);
-      break;
-    case 'reg-cliente': {
-      e.clienteTexto = valor;
-      if (e.cand.clienteId) e.cand.clienteId = null;
-      const caixa = raiz.querySelector('[data-parte="sugestoes-cliente"]');
-      if (caixa) caixa.innerHTML = sugestoesClienteHTML(e);
-      guardarRascunho(e, u);
       break;
     }
-    case 'reg-local':
-      e.localTexto = valor;
-      guardarRascunho(e, u);
+    case 'ag-cliente':
+      e.clienteTexto = valor;
+      if (e.cand.clienteId) { e.cand.clienteId = null; e.cand.endereco = null; }
       break;
+    case 'ag-local':
+      e.localTexto = valor;
+      break;
+    case 'ag-parada-local':
+      if (e.paradas[pos]) e.paradas[pos].localTexto = valor;
+      break;
+    case 'ag-parada-cliente':
+      if (e.paradas[pos]) e.paradas[pos].clienteNome = valor;
+      break;
+    case 'ag-obs':
+      e.cand.obs = valor;
+      break;
+    case 'ag-hora-manual':
+      if (!HORA_HHMM.test(valor)) return;
+      e.horaMarcada = valor;
+      e.horaProvisoria = '';
+      aplicarQuando(e);
+      atualizarRodapeRegistrar(raiz, e);
+      break;
+    case 'ag-hora-depois':
+      e.horaDepois = HORA_HHMM.test(valor) ? valor : '';
+      aplicarQuando(e);
+      atualizarRodapeRegistrar(raiz, e);
+      break;
+    case 'ag-equipe-busca': {
+      e.equipeBusca = valor;
+      const chips = raiz.querySelector('[data-parte="equipe-chips"]');
+      if (chips) chips.innerHTML = chipsEquipeHTML(e, u);
+      return;
+    }
+    case 'ag-equipe-livre':
+      e.equipeLivreTexto = valor;
+      return;
     case 'reg-grupo':
-      /* A caixa nasce com uma linha e cresce até quatro, sem rerender: rerender aqui tiraria o cursor do lugar. */
+      /* A caixa nasce com uma linha e cresce até quatro, sem redesenhar: redesenhar aqui tiraria o cursor do lugar. */
       e.textoGrupo = valor;
       el.rows = Math.min(4, Math.max(1, valor.split('\n').length));
-      break;
-    case 'reg-obs':
-      e.cand.obs = valor;
-      guardarRascunho(e, u);
-      break;
-    case 'busca-pessoa': {
-      e.buscaPessoa = valor;
-      const lista = raiz.querySelector('[data-parte="lista-pessoas"]');
-      if (lista) {
-        lista.innerHTML = listaPessoasHTML(e);
-        const busca = lista.querySelector('[data-campo="busca-pessoa"]');
-        if (busca) { busca.focus(); try { busca.setSelectionRange(valor.length, valor.length); } catch (erro) { /* ignora */ } }
-      }
-      break;
-    }
-    case 'justificativa':
-      e.justificativa = valor;
-      atualizarRodapeRegistrar(raiz, e);
-      break;
-    case 'pedido':
-      e.pedido = valor;
-      atualizarRodapeRegistrar(raiz, e);
-      break;
+      return;
     default:
-      break;
+      return;
   }
+  if (el.hasAttribute('data-sugere')) mostrarSugestoes(raiz, e, u, el);
+  guardarRascunho(e, u);
 }
 
-/** Folha com a grade de tipos, a mesma do fluxo antigo, com o filtro de setor em chips (DIRECAO-2 3.3). */
+/** Folha com a grade de tipos do cadastro, com o filtro de setor em chips (DIRECAO-2 3.3). */
 function abrirFolhaTipos(e, u, aoEscolher) {
   const estado = { setor: '' };
   const grupos = gruposDeTipos(u, e.cand.tipoId);
@@ -3513,19 +4400,16 @@ function abrirFolhaTipos(e, u, aoEscolher) {
     if (acao !== 'escolher-tipo-folha') return;
     const tipo = dados.tipoPorId(alvo.getAttribute('data-id'));
     if (!tipo) return;
-    e.cand.tipoId = tipo.id;
-    e.cand.setorId = tipo.setorPadrao;
-    e.tipoTexto = tipo.nome;
-    e.duracaoMin = 0;
-    aplicarPeriodo(e);
+    escolherTipo(e, tipo);
     fechar();
     if (typeof aoEscolher === 'function') aoEscolher();
   });
 }
 
 /**
- * A tela Registrar (DIRECAO-2 3). Aceita os mesmos parâmetros de consulta de #/servico/novo:
- * data, inicio, tipo, cliente, veiculo, equipe e resp.
+ * A tela Agendar serviço (GRUPO-DEZ-2026, seção 5, item 1), na rota #/registrar. É o modelo do grupo, campo por campo e
+ * na mesma ordem: Data, Cliente, Tipo de serviço, Local, Veículo, Equipe e Status. Aceita os parâmetros de consulta de
+ * #/servico/novo (data, inicio, tipo, cliente, veiculo, equipe e resp) e `editar`, com o id de um serviço que já existe.
  * @param {{params:object, query:object, alvo:HTMLElement, usuario:object}} ctx
  */
 export function telaRegistrar(ctx) {
@@ -3533,29 +4417,54 @@ export function telaRegistrar(ctx) {
   const query = ctx.query || {};
   const u = ctx.usuario || usuarioAtual();
   if (!u || !dados.pode('criarServico', u)) {
-    telaErro(alvo, 'Você não pode registrar serviços', 'Peça a um atendente ou à gestão.');
+    telaErro(alvo, 'Você não pode agendar serviços', 'Peça a um atendente ou à gestão.');
     return;
   }
+  if (query.editar) {
+    const original = servico(query.editar);
+    if (!original) { telaErro(alvo, 'Serviço não encontrado', 'Ele pode ter sido removido ou o endereço está errado.'); return; }
+    if (!podeEditarServico(original, u)) {
+      telaErro(alvo, 'Você não pode editar este serviço', regras.statusAtivo(original.status) ? 'Só quem agendou ou a gestão corrige o serviço.' : 'Serviço encerrado não pode ser editado.');
+      return;
+    }
+    /* O despacho da loja tem cliente, endereço e conflito obrigatórios, e continua no formulário completo. */
+    if (ehDespacho(original.origem)) { ui.irPara('#/servico/' + original.id + '/editar', { substituir: true }); return; }
+  }
   const chave = 'registrar:' + u.id + ':' + JSON.stringify(query);
-  if (!registrarAtivo || registrarAtivo.chave !== chave) registrarAtivo = criarEstadoRegistrar(query, chave, u);
-  const e = registrarAtivo;
+  if (!registrarAtivo || registrarAtivo.chave !== chave) registrarAtivo = criarEstadoAgendar(query, chave, u);
+  const editando = !!registrarAtivo.editandoId;
   const cab = ui.montarCabecalho({
-    voltar: true, titulo: 'Registrar',
-    acoes: '<button type="button" class="btn-icone registrar-colar" data-acao="colar-grupo" aria-label="Colar do WhatsApp">' +
+    voltar: true, titulo: editando ? 'Editar serviço' : 'Agendar serviço',
+    acoes: editando ? '' : '<button type="button" class="btn-icone registrar-colar" data-acao="colar-grupo" aria-label="Colar do WhatsApp">' +
       icone('nota', 22) + '<span class="registrar-colar-rotulo">Colar do WhatsApp</span></button>'
   });
   if (cab) ui.delegar(cab, '[data-acao="colar-grupo"]', 'click', () => abrirColarDoWhatsApp({ aoGravar: () => { registrarAtivo = null; } }));
-  ui.renderizar(alvo, '<div data-parte="registrar">' + registrarHTML(e, u) + '</div>', (raiz) => {
+  /* Os ouvintes leem sempre registrarAtivo: depois de gravar, a tela troca de estado sem trocar de ouvinte. */
+  const estado = () => registrarAtivo;
+  let timerSugestoes = null;
+  ui.renderizar(alvo, '<div data-parte="registrar">' + registrarHTML(registrarAtivo, u) + '</div>', (raiz) => {
     ui.delegar(raiz, '[data-acao]', 'click', (acao, el) => {
-      if (acao.startsWith('ui:')) return;
-      acaoRegistrar(acao, el, e, u, raiz);
+      if (acao.startsWith('ui:') || !estado()) return;
+      acaoRegistrar(acao, el, estado(), u, raiz);
     });
-    ui.delegar(raiz, '[data-campo]', 'input', (acao, el) => campoRegistrar(el, 'input', e, u, raiz));
+    ui.delegar(raiz, '[data-campo]', 'input', (acao, el) => { if (estado()) campoRegistrar(el, estado(), u, raiz); });
     /* Sair da caixa com conteúdo lê sozinho (DIRECAO-3 5.4); o clique em "Ler" que vier logo depois encontra a
        folha já aberta e não repete. */
     ui.delegar(raiz, '[data-campo="reg-grupo"]', 'change', (acao, el) => {
+      const e = estado();
+      if (!e) return;
       e.textoGrupo = el.value;
-      if (String(e.textoGrupo || '').trim()) lerComoNoGrupo(e, u);
+      if (String(e.textoGrupo || '').trim()) lerComoNoGrupo(e);
+    });
+    /* Sugestões: aparecem com o foco e somem pouco depois de sair do campo, para o toque na sugestão ainda chegar. O
+       mousedown segura o foco no campo enquanto a sugestão é tocada. */
+    ui.delegar(raiz, '[data-sugere]', 'focusin', (acao, el) => { clearTimeout(timerSugestoes); if (estado()) mostrarSugestoes(raiz, estado(), u, el); });
+    ui.delegar(raiz, '[data-sugere]', 'focusout', () => { clearTimeout(timerSugestoes); timerSugestoes = setTimeout(() => limparSugestoes(raiz), 220); });
+    ui.delegar(raiz, '.registrar-sugestao', 'mousedown', (acao, el, ev) => ev.preventDefault());
+    ui.delegar(raiz, '#ag-equipe-livre', 'keydown', (acao, el, ev) => {
+      if (ev.key !== 'Enter' || !estado()) return;
+      ev.preventDefault();
+      acaoRegistrar('ag-equipe-livre-gravar', el, estado(), u, raiz);
     });
     ligarTecladoCalendario(raiz);
     rolarHorarios(raiz);
@@ -3563,17 +4472,16 @@ export function telaRegistrar(ctx) {
 }
 
 /**
- * Teclado no calendário do mês (DIRECAO-2, seção 7): setas andam nos dias, Enter escolhe, Esc fecha a gaveta.
- * O anúncio do dia escolhido sai pelo aria-live da linha de tradução.
+ * Teclado no calendário do mês (DIRECAO-2, seção 7): setas andam nos dias, Enter escolhe, Esc fecha o calendário no
+ * celular. O anúncio do dia escolhido sai pelo aria-live da linha de tradução.
  */
 function ligarTecladoCalendario(raiz) {
   /* Por ui.delegar, que guarda o ouvinte para a próxima renderização limpar; addEventListener solto aqui
      empilharia um ouvinte por render. */
   ui.delegar(raiz, '.cal-dia', 'keydown', (acao, alvo, ev) => {
     if (ev.key === 'Escape') {
-      const botao = raiz.querySelector('[data-acao="reg-calendario"]');
-      ev.preventDefault();
-      if (botao) botao.click();
+      const botao = raiz.querySelector('[data-acao="ag-calendario"][aria-expanded="true"]');
+      if (botao && botao.offsetParent !== null) { ev.preventDefault(); botao.click(); }
       return;
     }
     const passo = { ArrowRight: 1, ArrowLeft: -1, ArrowDown: 7, ArrowUp: -7 }[ev.key];
@@ -3600,21 +4508,27 @@ function redirecionarParaRegistrar(ctx) {
 
 /** Contexto de mensagemDoServico: os textos já resolvidos pelos pares id mais texto de 2.2. */
 function contextoDaMensagem(a) {
-  /* Quem posta é quem faz (F8): assina o primeiro responsável, e só sem responsável quem cadastrou. */
-  const autor = ((a.responsaveis || []).map((id) => dados.usuarioPorId(id)).find(Boolean)) || (a.criadoPor ? dados.usuarioPorId(a.criadoPor) : null);
+  /* A linha Equipe (GRUPO-DEZ-2026, seção 5, item 4): quem vai, com o nome que o leitor casa de volta, mais quem só
+     existe em texto. Quem agendou não entra por ter agendado: no despacho ele não está na equipe. Sem equipe nenhuma
+     a linha sai vazia, e só o registro que veio do grupo mantém a assinatura que trazia. */
+  const equipe = dados.equipeDoServico(a).map((id) => dados.nomeNaEquipe(id)).filter(Boolean)
+    .concat(pedacosSemCadastro(a.responsavelTexto));
+  const carona = dados.carroDaCarona(a);
   return {
     nomeServico: dados.nomeDoServico(a),
     nomeCliente: dados.nomeDoCliente(a),
     nomeCarro: dados.nomeDoCarro(a),
+    nomeCarona: carona ? String(carona.apelido || carona.nome || '') : '',
     local: dados.localDe(a),
-    assinatura: autor ? nomeCurtoDe(autor.nome) : String(a.autorTexto || ''),
+    equipe,
+    assinatura: equipe.length ? '' : String(a.autorTexto || ''),
     statusSimples: mapaStatusSimples()
   };
 }
 
 /**
- * "Copiar para o grupo" (5.1): o registro no formato exato da mensagem fixada, com o pino no título, como o time
- * reconhece. O app copia e avisa; não abre o WhatsApp e não manda nada sozinho.
+ * "Copiar para o grupo" (5.1): o registro no formato da variante mais completa do grupo, com o pino no título e a
+ * linha Equipe, como o time reconhece. O app copia e avisa; não abre o WhatsApp e não manda nada sozinho.
  * @param {string} id @returns {Promise<boolean>}
  */
 export async function copiarParaGrupo(id) {
@@ -3643,7 +4557,10 @@ function contextoDaLeitura(u) {
     criarServico: dados.pode('criarServico', u),
     /* A tabela de lugares (DIRECAO-3 2.1) para o check-in de uma palavra casar também pelo rótulo. */
     lugares: dados.LUGARES,
-    horasDoPeriodo: (iso, periodo, setorId) => regras.horasDoPeriodo(iso, periodo, setorId)
+    horasDoPeriodo: (iso, periodo, setorId) => regras.horasDoPeriodo(iso, periodo, setorId),
+    /* O relógio de quem cola: dá a hora de um "agora" de hoje e deixa a caixa Em andamento de um serviço que ainda
+       não começou virar A realizar (GRUPO-DEZ-2026 1.7). */
+    agoraMin: util.agoraMin()
   };
 }
 
@@ -3664,7 +4581,7 @@ const TARJAS_CONFIANCA = {
 
 /** O que o seletor de status oferece na conferência: os quatro do grupo, sem o cancelado. */
 const STATUS_CONFERENCIA = [
-  { valor: 'confirmado', rotulo: 'Agendado' },
+  { valor: 'confirmado', rotulo: dados.STATUS_SIMPLES.agendado.rotulo },
   { valor: 'em_andamento', rotulo: 'Em andamento' },
   { valor: 'concluido', rotulo: 'Concluído' },
   { valor: 'nao_realizado', rotulo: 'Não realizado' }
@@ -3672,8 +4589,15 @@ const STATUS_CONFERENCIA = [
 
 /** Cópia rasa e segura do que veio do leitor: a conferência edita à vontade sem tocar no resultado da leitura. */
 function itemDaLeitura(r) {
+  const campos = Object.assign({}, r.campos);
+  campos.paradas = (Array.isArray(campos.paradas) ? campos.paradas : []).map((p) => ({ clienteNome: String((p && p.clienteNome) || ''), localTexto: String((p && p.localTexto) || '') }));
+  campos.carona = campos.carona && campos.carona.veiculoId ? { veiculoId: campos.carona.veiculoId } : null;
+  campos.responsaveis = (campos.responsaveis || []).slice();
   return {
-    campos: Object.assign({}, r.campos),
+    campos,
+    equipeLidaDe: r.equipeLidaDe || '',
+    tipoParecido: r.tipoParecido || null,
+    sequencia: r.sequencia ? { texto: String(r.sequencia.texto || '') } : null,
     avisos: (r.avisos || []).slice(),
     suposicoes: (r.suposicoes || []).slice(),
     clienteSugerido: r.clienteSugerido || null,
@@ -3715,27 +4639,75 @@ function textoDoQue(campos) {
   return tipo ? tipo.nome : String(campos.tipoLivre || '');
 }
 
-/** Refaz as horas depois de mexer na data ou no período, com a mesma régua da tela Registrar. */
+/** As sete formas de quando, na ordem da tela Agendar, para o seletor da conferência. */
+const QUANDOS_CONFERENCIA = dados.QUANDOS_ORDEM.map((k) => ({ valor: k, rotulo: dados.QUANDOS[k].rotulo }));
+
+/** Refaz as horas depois de mexer na data, no quando ou na hora, com a mesma régua da tela Agendar (regras.horasDoQuando). */
 function ajustarHorasConferencia(campos) {
-  const periodo = dados.PERIODOS[campos.periodo] ? campos.periodo : 'dia';
-  campos.periodo = periodo;
-  if (periodo === 'hora') {
-    campos.horaAproximada = false;
-    if (!campos.horaInicio) campos.horaInicio = '09:00';
-    campos.horaFim = fimPorDuracao(campos.horaInicio, duracaoDe(campos));
-    return;
-  }
-  const horas = regras.horasDoPeriodo(campos.data || util.hojeISO(), periodo, campos.setorId);
-  if (horas) { campos.horaInicio = horas.horaInicio; campos.horaFim = horas.horaFim; }
-  campos.horaAproximada = true;
+  const iso = campos.data || util.hojeISO();
+  let quando = dados.QUANDOS[campos.quando] ? campos.quando : dados.periodoParaQuando(campos.periodo);
+  if (quando === 'agora' && iso !== util.hojeISO()) quando = 'dia_todo';
+  const pede = dados.QUANDOS[quando].pedeHora;
+  if (pede && !HORA_HHMM.test(campos.horaInicio || '')) campos.horaInicio = '09:00';
+  const horas = regras.horasDoQuando(iso, quando, pede ? campos.horaInicio : null, campos.setorId, { duracaoMin: duracaoDe({ tipoId: campos.tipoId, origem: 'whatsapp' }) });
+  if (!horas) return;
+  campos.quando = horas.quando;
+  campos.periodo = horas.periodo;
+  campos.horaInicio = horas.horaInicio;
+  campos.horaFim = horas.horaFim;
+  campos.horaAproximada = horas.horaAproximada;
 }
 
 function quandoDaConferencia(campos) {
-  const periodo = dados.PERIODOS[campos.periodo] || dados.PERIODOS.dia;
-  const quando = campos.periodo === 'hora'
-    ? util.fmtIntervalo(campos.horaInicio, campos.horaFim)
-    : periodo.rotulo + ', das ' + campos.horaInicio + ' às ' + campos.horaFim;
-  return (campos.data ? util.fmtDataExtensa(campos.data) : 'sem data') + ', ' + quando;
+  return (campos.data ? maiusculaInicial(util.fmtDataExtensa(campos.data)) : 'Sem data') + ', ' + textoDoQuando(campos);
+}
+
+/** O valor do seletor de veículo da conferência: o id do carro, "carona:" mais o id, ou vazio. */
+const valorCarroConferencia = (campos) => (campos.carona && campos.carona.veiculoId ? 'carona:' + campos.carona.veiculoId : (campos.veiculoId || ''));
+const carroDaConferencia = (campos) => (campos.carona && campos.carona.veiculoId) || campos.veiculoId || null;
+
+/** Veículo lido: o carro casado, a carona ("carona na 02") ou o texto que não casou com a frota. */
+function veiculoDaConferencia(campos) {
+  if (campos.carona && campos.carona.veiculoId) return dados.textoDaCarona(campos);
+  const carro = campos.veiculoId ? dados.veiculoPorId(campos.veiculoId) : null;
+  if (carro) return carro.apelido || carro.nome;
+  return String(campos.veiculoTexto || '').trim() ? campos.veiculoTexto + ' (fora da frota)' : 'vazio';
+}
+
+/** Local lido: o principal e, uma por linha, as outras paradas com o cliente quando é outro. */
+function localConferenciaHTML(campos) {
+  const linhas = [];
+  if (String(campos.localTexto || '').trim()) linhas.push(esc(campos.localTexto));
+  for (const p of campos.paradas || []) {
+    const texto = [p.localTexto, p.clienteNome ? 'cliente ' + p.clienteNome : ''].filter(Boolean).join(', ');
+    if (texto) linhas.push(esc(texto));
+  }
+  if (!linhas.length) return '<span class="conferencia-vazio">vazio</span>';
+  return linhas.length === 1 ? linhas[0] : '<span class="conferencia-paradas">' + linhas.map((l, i) => '<span>' + (i + 1) + '. ' + l + '</span>').join('') + '</span>';
+}
+
+const FONTE_EQUIPE = { equipe: 'lida do campo Equipe', mencoes: 'lida das menções com @', assinatura: 'lida da assinatura' };
+
+/**
+ * "Na sequência de" na conferência: a mensagem dizia que o serviço entra depois de outro (ordem na rota, não hora). O
+ * leitor não adivinha qual; aqui a pessoa escolhe entre os serviços do mesmo carro naquele dia.
+ */
+function sequenciaConferenciaHTML(item, indice) {
+  const campos = item.campos;
+  if (!item.sequencia && !campos.depoisDeId) return '';
+  const carro = carroDaConferencia(campos);
+  const rota = carro && campos.data ? regras.rotaDoCarro(carro, campos.data) : [];
+  const lido = item.sequencia && item.sequencia.texto ? 'A mensagem pedia a sequência: ' + item.sequencia.texto : 'A mensagem pede para entrar na sequência de outro serviço';
+  if (!rota.length) {
+    return '<div class="conferencia-sequencia"><p class="conferencia-suposicao">' + icone('info', 14) + '<span>' +
+      esc(lido + '. ' + (carro ? 'Esse carro ainda não tem serviço neste dia: fica sem ordem definida.' : 'Escolha o veículo para ver a rota do dia.')) + '</span></p></div>';
+  }
+  const opcoes = [{ valor: '', rotulo: 'Sem ordem definida' }].concat(rota.map((t) => ({
+    valor: t.agendamento.id,
+    rotulo: t.posicao + '. ' + [tituloServico(t.agendamento), dados.rotuloQuando(t.agendamento), t.equipeTexto].filter(Boolean).join(', ')
+  })));
+  return '<div class="conferencia-sequencia"><p class="conferencia-suposicao">' + icone('info', 14) + '<span>' + esc(lido + '.') + '</span></p>' +
+    selecaoConferenciaHTML('Encaixar depois de', 'conf-sequencia', indice, opcoes, campos.depoisDeId || '') + '</div>';
 }
 
 function linhaConferenciaHTML(rotulo, valor, tom) {
@@ -3748,7 +4720,9 @@ function linhaConferenciaHTML(rotulo, valor, tom) {
    (Dani para Daniela) também aparece, porque é a prova de que o casamento foi o certo. */
 function quemRegistrouConferencia(usuario, item) {
   const quem = usuario ? nomeCurtoDe(usuario.nome) : 'você';
-  const assinado = String((item.campos && item.campos.autorTexto) || item.assinatura || '').trim();
+  /* Equipe lida do campo Equipe ou das menções não é assinatura: quem está ali vai ao serviço, não assinou a mensagem. */
+  const deEquipe = item.equipeLidaDe === 'equipe' || item.equipeLidaDe === 'mencoes';
+  const assinado = String((item.campos && item.campos.autorTexto) || (deEquipe ? '' : item.assinatura) || '').trim();
   if (!assinado || util.normalizar(assinado) === util.normalizar(quem)) return quem;
   return quem + ', assinado por ' + assinado;
 }
@@ -3818,41 +4792,62 @@ function tarjaConfiancaHTML(item) {
   return '<span class="conferencia-tarja" data-tom="' + esc(tarja.tom) + '">' + esc(tarja.rotulo) + '</span>';
 }
 
+/** As paradas em edição: um par de campos por parada (local e cliente), o botão de tirar e o "Mais um local". */
+function paradasConferenciaHTML(campos, indice) {
+  const linhas = (campos.paradas || []).map((p, pos) =>
+    '<div class="conferencia-parada">' +
+    '<input class="entrada" type="text" data-campo="conf-parada-local" data-indice="' + indice + '" data-pos="' + pos + '" autocomplete="off"' +
+    ' value="' + esc(p.localTexto || '') + '" placeholder="Local" aria-label="' + esc('Local ' + (pos + 2)) + '">' +
+    '<input class="entrada" type="text" data-campo="conf-parada-cliente" data-indice="' + indice + '" data-pos="' + pos + '" autocomplete="off"' +
+    ' value="' + esc(p.clienteNome || '') + '" placeholder="Cliente, se for outro" aria-label="' + esc('Cliente do local ' + (pos + 2)) + '">' +
+    '<button type="button" class="btn-icone" data-acao="conf-parada-tirar" data-indice="' + indice + '" data-pos="' + pos + '" aria-label="' + esc('Tirar o local ' + (pos + 2)) + '">' + icone('x', 20) + '</button></div>').join('');
+  return '<div class="campo conferencia-campo">' + linhas +
+    '<button type="button" class="registrar-mais-link" data-acao="conf-parada-mais" data-indice="' + indice + '">' + icone('mais', 16) + '<span>Mais um local</span></button></div>';
+}
+
 function edicaoConferenciaHTML(item, indice) {
   const campos = item.campos;
-  const carros = [{ valor: '', rotulo: campos.veiculoTexto ? campos.veiculoTexto + ' (não casou)' : 'Sem carro' }]
-    .concat(dados.veiculosAtivos().map((v) => ({ valor: v.id, rotulo: v.apelido || v.nome })));
-  const periodos = Object.keys(dados.PERIODOS).map((k) => ({ valor: k, rotulo: dados.PERIODOS[k].rotulo }));
-  const hora = campos.periodo === 'hora'
-    ? entradaConferenciaHTML('Hora de início', 'conf-hora', indice, campos.horaInicio || '', 'time')
+  const frota = dados.veiculosAtivos();
+  const carros = [{ valor: '', rotulo: String(campos.veiculoTexto || '').trim() ? campos.veiculoTexto + ' (fora da frota)' : 'Sem carro' }]
+    .concat(frota.map((v) => ({ valor: v.id, rotulo: v.apelido || v.nome })))
+    .concat(frota.map((v) => ({ valor: 'carona:' + v.id, rotulo: maiusculaInicial(dados.textoDaCarona({ carona: { veiculoId: v.id } })) })));
+  const quando = dados.QUANDOS[campos.quando] ? campos.quando : dados.periodoParaQuando(campos.periodo);
+  const hora = dados.QUANDOS[quando].pedeHora
+    ? entradaConferenciaHTML(quando === 'depois_das' ? 'Depois de que horas' : 'Hora marcada', 'conf-hora', indice, campos.horaInicio || '', 'time')
     : '';
   return '<div class="conferencia-edicao">' +
-    entradaConferenciaHTML('Data', 'conf-data', indice, campos.data || '', 'date') +
-    selecaoConferenciaHTML('Período', 'conf-periodo', indice, periodos, campos.periodo) + hora +
-    entradaConferenciaHTML('O que vai ser feito', 'conf-que', indice, textoDoQue(campos)) +
-    entradaConferenciaHTML('Cliente', 'conf-cliente', indice, campos.clienteNome || '') +
-    entradaConferenciaHTML('Local', 'conf-local', indice, campos.localTexto || '') +
-    selecaoConferenciaHTML('Carro', 'conf-carro', indice, carros, campos.veiculoId || '') +
-    selecaoConferenciaHTML('Status', 'conf-status', indice, STATUS_CONFERENCIA, campos.status) +
-    '<div class="campo conferencia-campo"><span class="campo-rotulo">Quem vai</span>' + quemConferenciaHTML(campos, indice, true) + '</div>' +
+    entradaConferenciaHTML(ponte.ROTULOS.data, 'conf-data', indice, campos.data || '', 'date') +
+    selecaoConferenciaHTML('Quando', 'conf-quando', indice, QUANDOS_CONFERENCIA, quando) + hora +
+    entradaConferenciaHTML(ponte.ROTULOS.cliente, 'conf-cliente', indice, campos.clienteNome || '') +
+    entradaConferenciaHTML(ponte.ROTULOS.tipo, 'conf-que', indice, textoDoQue(campos)) +
+    entradaConferenciaHTML(ponte.ROTULOS.local, 'conf-local', indice, campos.localTexto || '') +
+    paradasConferenciaHTML(campos, indice) +
+    selecaoConferenciaHTML(ponte.ROTULOS.veiculo, 'conf-carro', indice, carros, valorCarroConferencia(campos)) +
+    '<div class="campo conferencia-campo"><span class="campo-rotulo">' + esc(ponte.ROTULOS.equipe) + '</span>' + quemConferenciaHTML(campos, indice, true) + '</div>' +
+    selecaoConferenciaHTML(ponte.ROTULOS.status, 'conf-status', indice, STATUS_CONFERENCIA, campos.status) +
     '</div>';
 }
 
+/** O cartão lido, com os rótulos e a ordem do modelo do grupo: Data, Cliente, Tipo de serviço, Local, Veículo, Equipe e Status. */
 function leituraConferenciaHTML(item, indice) {
   const campos = item.campos;
   const usuario = campos.criadoPor ? dados.usuarioPorId(campos.criadoPor) : null;
-  const carro = campos.veiculoId ? dados.veiculoPorId(campos.veiculoId) : null;
+  const semCarro = !carroDaConferencia(campos) && !String(campos.veiculoTexto || '').trim();
+  const temEquipe = (campos.responsaveis || []).length || pedacosSemCadastro(campos.responsavelTexto).length;
+  const fonte = temEquipe && FONTE_EQUIPE[item.equipeLidaDe] ? '<span class="conferencia-fonte">' + esc(FONTE_EQUIPE[item.equipeLidaDe]) + '</span>' : '';
+  const tipo = dados.nomeDoServico(campos) + (item.tipoParecido && !campos.tipoId ? ' (setor e duração de ' + item.tipoParecido.nome + ')' : '');
   return [
-    linhaConferenciaHTML('Quando', quandoDaConferencia(campos), campos.data ? '' : 'falta'),
-    linhaConferenciaHTML('O que', dados.nomeDoServico(campos) || 'sem tipo', textoDoQue(campos) ? '' : 'falta'),
-    linhaConferenciaHTML('Cliente', campos.clienteNome || 'vazio'),
-    linhaConferenciaHTML('Local', campos.localTexto || 'vazio'),
-    linhaConferenciaHTML('Carro', carro ? (carro.apelido || carro.nome) : (campos.veiculoTexto || 'vazio')),
-    '<div class="conferencia-linha"><span class="conferencia-rotulo">Quem vai</span>' +
-      '<span class="conferencia-valor conferencia-quem">' + quemConferenciaHTML(campos, indice, false) + '</span></div>',
-    linhaConferenciaHTML('Quem registrou', quemRegistrouConferencia(usuario, item)),
-    linhaConferenciaHTML('Status', dados.rotuloSimples(campos.status))
-  ].join('');
+    linhaConferenciaHTML(ponte.ROTULOS.data, quandoDaConferencia(campos), campos.data ? '' : 'falta'),
+    linhaConferenciaHTML(ponte.ROTULOS.cliente, campos.clienteNome || 'vazio'),
+    linhaConferenciaHTML(ponte.ROTULOS.tipo, textoDoQue(campos) ? tipo : 'sem tipo', textoDoQue(campos) ? '' : 'falta'),
+    '<div class="conferencia-linha"><span class="conferencia-rotulo">' + esc(ponte.ROTULOS.local) + '</span>' +
+      '<span class="conferencia-valor">' + localConferenciaHTML(campos) + '</span></div>',
+    linhaConferenciaHTML(ponte.ROTULOS.veiculo, semCarro ? 'vazio' : veiculoDaConferencia(campos)),
+    '<div class="conferencia-linha"><span class="conferencia-rotulo">' + esc(ponte.ROTULOS.equipe) + '</span>' +
+      '<span class="conferencia-valor conferencia-quem">' + quemConferenciaHTML(campos, indice, false) + fonte + '</span></div>',
+    linhaConferenciaHTML(ponte.ROTULOS.status, dados.rotuloSimples(campos.status)),
+    linhaConferenciaHTML('Quem agendou', quemRegistrouConferencia(usuario, item))
+  ].join('') + sequenciaConferenciaHTML(item, indice);
 }
 
 function cartaoConferenciaHTML(item, indice) {
@@ -3883,7 +4878,7 @@ function cartaoConferenciaHTML(item, indice) {
     '<div class="conferencia-topo">' +
     '<label class="marcar"><input type="checkbox" data-campo="col-usar" data-indice="' + indice + '"' + (item.usar ? ' checked' : '') + '>' +
     '<span class="caixa-marcar" aria-hidden="true">' + icone('check', 16) + '</span>' +
-    '<span>' + esc('Registro ' + (indice + 1)) + '</span></label>' + tarjaConfiancaHTML(item) + '</div>' +
+    '<span>' + esc('Serviço ' + (indice + 1)) + '</span></label>' + tarjaConfiancaHTML(item) + '</div>' +
     (item.editando ? edicaoConferenciaHTML(item, indice) : leituraConferenciaHTML(item, indice)) +
     ambiguidadeHTML(item, indice) + vinculo + motivo + suposicoes + avisos + acoes + '</div>';
 }
@@ -3958,7 +4953,7 @@ function rotuloGravarHTML(estado) {
   const presencas = (estado.presencas || []).filter((x) => x.usar).length;
   if (!registros && !presencas) return 'Nada para gravar';
   const partes = [];
-  if (registros) partes.push(plural(registros, 'registro', 'registros'));
+  if (registros) partes.push(plural(registros, 'serviço', 'serviços'));
   if (presencas) partes.push(plural(presencas, 'presença', 'presenças'));
   return 'Gravar ' + partes.join(' e ');
 }
@@ -4021,10 +5016,11 @@ function campoConferencia(estado, alvo, evento) {
     case 'col-vincular': item.vincular = !!valor; return false;
     case 'conf-data':
       campos.data = /^\d{4}-\d{2}-\d{2}$/.test(String(valor)) ? String(valor) : null;
-      if (evento === 'change') { ajustarHorasConferencia(campos); return true; }
+      /* Outro dia, outra rota: a sequência escolhida antes deixa de valer. */
+      if (evento === 'change') { campos.depoisDeId = null; ajustarHorasConferencia(campos); return true; }
       return false;
-    case 'conf-periodo':
-      campos.periodo = String(valor);
+    case 'conf-quando':
+      campos.quando = String(valor);
       ajustarHorasConferencia(campos);
       return true;
     case 'conf-hora':
@@ -4044,10 +5040,31 @@ function campoConferencia(estado, alvo, evento) {
       item.vincular = item.vincular && !!item.clienteSugerido && String(valor) === '';
       return false;
     case 'conf-local': campos.localTexto = String(valor); return false;
-    case 'conf-carro':
-      campos.veiculoId = String(valor) || null;
-      if (campos.veiculoId) campos.veiculoTexto = '';
+    case 'conf-carro': {
+      const escolha = String(valor || '');
+      const carona = escolha.startsWith('carona:') ? escolha.slice(7) : '';
+      campos.carona = carona ? { veiculoId: carona } : null;
+      campos.veiculoId = carona ? null : (escolha || null);
+      if (escolha) {
+        campos.veiculoTexto = '';
+        item.avisos = (item.avisos || []).filter((x) => !/^Carona sem carro reconhecido/.test(x));
+      }
+      /* Outro carro, outra rota: a sequência escolhida antes deixa de valer. */
+      campos.depoisDeId = null;
       return true;
+    }
+    case 'conf-sequencia':
+      campos.depoisDeId = String(valor || '') || null;
+      if (campos.depoisDeId) item.avisos = (item.avisos || []).filter((x) => x !== ponte.AVISO_SEQUENCIA);
+      return true;
+    case 'conf-parada-local':
+    case 'conf-parada-cliente': {
+      const pos = Number(alvo.getAttribute('data-pos'));
+      campos.paradas = (campos.paradas || []).map((p, i) => (i === pos
+        ? Object.assign({}, p, campo === 'conf-parada-local' ? { localTexto: String(valor) } : { clienteNome: String(valor) })
+        : p));
+      return false;
+    }
     case 'conf-status':
       campos.status = String(valor);
       if (campos.status !== 'nao_realizado') item.motivo = '';
@@ -4139,10 +5156,19 @@ export function abrirColarDoWhatsApp(opcoes = {}) {
       antes.campos.responsaveis = unicos((antes.campos.responsaveis || []).concat(item.campos.responsaveis || []));
       antes.campos.clienteNome = antes.campos.clienteNome || item.campos.clienteNome;
       antes.campos.localTexto = antes.campos.localTexto || item.campos.localTexto;
+      antes.campos.paradas = (antes.campos.paradas || []).concat(item.campos.paradas || []);
       /* O aviso de "escreva o que vai ser feito" era do cartão dividido, e juntar é desfazer a divisão: ele sai. */
       antes.avisos = unicos(antes.avisos.concat(item.avisos)).filter((x) => x !== AVISO_DIVIDIDO || !textos.length);
       estado.itens.splice(indice, 1);
       pintar();
+    } else if (acao === 'conf-parada-mais') {
+      if (item) { item.campos.paradas = (item.campos.paradas || []).concat({ clienteNome: '', localTexto: '' }); pintar(); }
+    } else if (acao === 'conf-parada-tirar') {
+      if (item) {
+        const pos = Number(alvo.getAttribute('data-pos'));
+        item.campos.paradas = (item.campos.paradas || []).filter((p, i) => i !== pos);
+        pintar();
+      }
     } else if (acao === 'conf-ambiguo') {
       if (item) { resolverAmbiguidade(item, Number(alvo.getAttribute('data-pos')), alvo.getAttribute('data-id') || ''); pintar(); }
     } else if (acao === 'conf-tirar-pessoa') {
@@ -4200,8 +5226,12 @@ function gravarColados(estado, u, opcoes) {
   if (semMotivo) return { ok: false, erro: 'Escolha o motivo do não realizado' };
   let gravados = 0;
   const erros = [];
+  /* A origem é a da caixa: o que foi colado do grupo é 'whatsapp' e guarda a mensagem; o que foi digitado em "Escrever
+     como no grupo" nasceu no app, é 'app' e não tem mensagem do grupo para guardar. Vale para serviço e presença. */
+  const origem = estado.origemPresenca === 'app' ? 'app' : 'whatsapp';
   for (const item of escolhidos) {
     const campos = Object.assign({}, item.campos);
+    if (origem === 'app') { campos.origem = 'app'; campos.mensagemOriginal = ''; }
     if (item.vincular && item.clienteSugerido) {
       campos.clienteId = item.clienteSugerido.id;
       campos.clienteNome = '';
@@ -4218,11 +5248,8 @@ function gravarColados(estado, u, opcoes) {
     else erros.push(r.erros[0].mensagem);
   }
   /* Presença é fato sobre a pessoa e vai pela porta de dados.marcarPresenca, nunca como serviço (DIRECAO-3 2.2).
-     O dia é hoje: o check-in do grupo fala do dia em que foi escrito, e o leitor só traz a hora. A origem é a da
-     caixa: o que foi colado do grupo é 'whatsapp' e guarda a mensagem; o que foi digitado em "Escrever como no
-     grupo" nasceu no app, é 'app' e não tem mensagem do grupo para guardar. */
+     O dia é hoje: o check-in do grupo fala do dia em que foi escrito, e o leitor só traz a hora. */
   const hoje = util.hojeISO();
-  const origem = estado.origemPresenca === 'app' ? 'app' : 'whatsapp';
   let marcadas = 0;
   for (const p of presencas) {
     try {
@@ -4237,7 +5264,7 @@ function gravarColados(estado, u, opcoes) {
   }
   if (!gravados && !marcadas) return { ok: false, erro: erros[0] || 'Nada foi gravado' };
   const partes = [];
-  if (gravados) partes.push(plural(gravados, 'registro gravado', 'registros gravados'));
+  if (gravados) partes.push(plural(gravados, 'serviço gravado', 'serviços gravados'));
   if (marcadas) partes.push(plural(marcadas, 'presença gravada', 'presenças gravadas'));
   const sobra = erros.length ? ', ' + plural(erros.length, 'item ficou de fora', 'itens ficaram de fora') : '';
   return { ok: true, mensagem: partes.join(' e ') + sobra };

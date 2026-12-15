@@ -5,6 +5,13 @@
    dia para a gerência (resumoDoDia) e a gramática tolerante que lê mensagens
    coladas do grupo (lerMensagens), com o check-in de uma palavra
    (lerPresenca) e a assinatura de dupla (lerAssinatura).
+   Rodada de dezembro de 2026 (docs/redesign/GRUPO-DEZ-2026.md, seções 2, 3
+   e 5): a mensagem sai na variante mais completa do grupo (a hora vai na
+   linha da Data, Local com uma linha por parada, Veículo ou "carona na 02",
+   linha Equipe) e o leitor entende as três variantes em uso: hora e quando
+   na linha da Data (lerQuando), campo Equipe, menções com @, lista de nomes
+   solta, "Status: a realizar", carona, Local em várias linhas e a ordem na
+   rota escrita como "na sequência de".
    Funções puras sobre o modelo: sem DOM, sem localStorage e sem importar
    dados.js. Tudo que precisam saber vem no contexto (ctx) que o chamador
    monta, então o módulo roda fora do navegador e testa em Node.
@@ -24,10 +31,10 @@ import * as util from './util.js';
 export const PINO = '\u{1F4CC}';
 export const TITULO = 'AGENDAMENTO DE SERVIÇO';
 
-/** Rótulos dos campos na ordem do fixado (F3 da captura). */
-export const ROTULOS = { data: 'Data', cliente: 'Cliente', periodo: 'Período', tipo: 'Tipo de serviço', local: 'Local', veiculo: 'Veículo', status: 'Status' };
+/** Rótulos dos campos. `periodo` continua sendo lido (variante do consultor), mas a mensagem gerada não o escreve mais: a hora vai na linha da Data. `equipe` entrou em dezembro de 2026. */
+export const ROTULOS = { data: 'Data', cliente: 'Cliente', periodo: 'Período', tipo: 'Tipo de serviço', local: 'Local', veiculo: 'Veículo', equipe: 'Equipe', status: 'Status' };
 
-/** As três caixas de status do grupo, na ordem do fixado. O "não marcado" é o Agendado. */
+/** As três caixas de status do grupo, na ordem do fixado. O "não marcado" é o A realizar (o primeiro estado). */
 export const CAIXAS_STATUS = [
   { chave: 'concluido', rotulo: 'Concluído' },
   { chave: 'nao_realizado', rotulo: 'Não realizado' },
@@ -36,6 +43,17 @@ export const CAIXAS_STATUS = [
 
 /** Rótulo de cada período como o grupo escreve. */
 export const PERIODO_TEXTO = { manha: 'manhã', tarde: 'tarde', dia: 'dia todo' };
+
+/**
+ * As sete formas de "quando" (GRUPO-DEZ-2026, seção 5), com o texto que vai depois da data na mensagem do grupo.
+ * Espelho das chaves de dados.QUANDOS, repetido aqui porque este módulo não importa dados.js. `hora`, `agora` e
+ * `depois_das` levam a hora do registro: "15/12 às 08:30", "15/12, depois das 17:30".
+ */
+export const QUANDO_TEXTO = { agora: 'agora', primeiro_horario: 'primeiro horário', manha: 'manhã', tarde: 'tarde', dia_todo: 'dia todo', hora: 'às', depois_das: 'depois das' };
+
+/** Período antigo (esquema 3) para o quando novo, e a volta. O mesmo mapa de dados.periodoParaQuando e dados.quandoParaPeriodo. */
+const QUANDO_DO_PERIODO = { manha: 'manha', tarde: 'tarde', dia: 'dia_todo', hora: 'hora' };
+const PERIODO_DO_QUANDO = { agora: 'hora', primeiro_horario: 'manha', manha: 'manha', tarde: 'tarde', dia_todo: 'dia', hora: 'hora', depois_das: 'hora' };
 
 /* Status interno para a chave simples. Espelho de dados.STATUS_SIMPLES, repetido aqui porque este módulo não importa
    dados.js; quem chama pode passar ctx.statusSimples para sobrepor. */
@@ -59,8 +77,8 @@ const DURACAO_SEM_TIPO_MIN = 60;
 /** Texto do modelo, para a tela de ajuda e para quem quiser copiar o formulário vazio. */
 export const MODELO_MENSAGEM = [
   PINO + ' *' + TITULO + '*', '',
-  '• *' + ROTULOS.data + ':*', '• *' + ROTULOS.cliente + ':*', '• *' + ROTULOS.periodo + ':*', '• *' + ROTULOS.tipo + ':*',
-  '• *' + ROTULOS.local + ':*', '• *' + ROTULOS.veiculo + ':*', '', '',
+  '• *' + ROTULOS.data + ':*', '• *' + ROTULOS.cliente + ':*', '• *' + ROTULOS.tipo + ':*',
+  '• *' + ROTULOS.local + ':*', '• *' + ROTULOS.veiculo + ':*', '• *' + ROTULOS.equipe + ':*', '',
   '• *' + ROTULOS.status + ':*'
 ].concat(CAIXAS_STATUS.map((c) => '( ) ' + c.rotulo)).join('\n');
 
@@ -70,6 +88,9 @@ export const AVISO_CITACAO = 'Tirei a mensagem citada; li só a resposta';
 export const AVISO_LEITURA_LIVRE = 'Li por conta própria, confira antes de gravar';
 export const AVISO_SEM_DATA = 'Sem data: escreva a data como dd/mm antes de gravar';
 export const AVISO_NADA = 'Não encontrei nenhuma mensagem de agendamento no texto colado';
+export const AVISO_SEQUENCIA = 'Entra na sequência de outro serviço: escolha qual, para a ordem da rota';
+export const AVISO_CAIXA_FUTURA = 'A caixa Em andamento veio marcada, mas o serviço ainda não começou: ficou A realizar';
+export const AVISO_AGORA_SEM_HORA = 'A mensagem dizia "agora" e a data não é hoje: confira a hora';
 
 /* ------------------------------------------------------------------ */
 /* Apoio                                                               */
@@ -84,7 +105,7 @@ const semTravessao = (texto) => String(texto || '').replace(/[\u{2013}\u{2014}]/
 const chaveDeLinha = (linha) => util.normalizar(linha).replace(/[*•\-◦>·\s]/g, '');
 
 const EMOJI = /[\u{1F000}-\u{1FAFF}\u{1F900}-\u{1F9FF}\u{2600}-\u{26FF}\u{2700}-\u{27BF}\u{FE0F}\u{200D}]/gu;
-const LARGURA_ZERO = /[\u{200B}-\u{200F}\u{FEFF}\u{2060}]/gu;
+const LARGURA_ZERO = /[\u{200B}-\u{200F}\u{202A}-\u{202E}\u{2066}-\u{2069}\u{FEFF}\u{2060}]/gu;
 const CHECKS = /[\u{2713}\u{2714}\u{2705}\u{2611}]/gu;
 
 /** Passo 1 da gramática: quebras de linha, espaço não separável, largura zero e emoji. Os vistos viram "(x)" antes de sair. */
@@ -116,6 +137,7 @@ const ROTULOS_ACEITOS = [
   ['periodo', 'periodo'], ['horario', 'periodo'], ['hora', 'periodo'],
   ['veiculo', 'veiculo'], ['carro', 'veiculo'],
   ['cliente', 'cliente'],
+  ['equipe', 'equipe'], ['quem vai', 'equipe'], ['responsaveis', 'equipe'], ['responsavel', 'equipe'],
   ['status', 'status'],
   ['observacoes', 'obs'], ['observacao', 'obs'], ['obs', 'obs'],
   ['data', 'data'], ['dia', 'data']
@@ -145,7 +167,7 @@ function lerCampo(linha) {
 }
 
 const STATUS_LINHA = /^[(\[]\s*([xX]?)\s*[)\]]\s*(.+)$/;
-const STATUS_POR_TEXTO = [['concluido', 'concluido'], ['nao realizado', 'nao_realizado'], ['em andamento', 'em_andamento'], ['agendado', 'confirmado'], ['confirmado', 'confirmado']];
+const STATUS_POR_TEXTO = [['concluido', 'concluido'], ['nao realizado', 'nao_realizado'], ['em andamento', 'em_andamento'], ['a realizar', 'confirmado'], ['agendado', 'confirmado'], ['confirmado', 'confirmado']];
 /* Mais de uma caixa marcada: vence o mais avançado. */
 const PESO_STATUS = { concluido: 3, nao_realizado: 2, em_andamento: 1, confirmado: 0 };
 
@@ -172,7 +194,7 @@ function statusPorTexto(texto) {
 const SAUDACOES_LISTA = ['bom dia a todos', 'bom dia a todas', 'bom dia pessoal', 'bom dia gente', 'bom dia galera', 'boa tarde pessoal', 'bom diaa', 'bom dia', 'boa tarde', 'boa noite', 'obrigado', 'obrigada', 'pessoal', 'galera', 'gente', 'valeu', 'ola', 'oi', 'ok'];
 const SAUDACOES = new Set(['bom dia', 'boa tarde', 'boa noite', 'oi', 'ola', 'obrigado', 'obrigada', 'ok', 'valeu', 'pessoal', 'gente', 'galera']);
 /* Palavras que têm cara de nome mas são estado ou ritual: nunca viram assinatura. */
-const NAO_ASSINATURA = new Set(['cancelado', 'cancelada', 'concluido', 'agendado', 'confirmado', 'em andamento', 'nao realizado', 'agenda', 'status', 'obs']);
+const NAO_ASSINATURA = new Set(['cancelado', 'cancelada', 'concluido', 'agendado', 'a realizar', 'confirmado', 'em andamento', 'nao realizado', 'agenda', 'status', 'obs']);
 
 /**
  * Corta as saudações do começo de um texto já normalizado e sem pontuação ("bom dia galpao" vira "galpao").
@@ -254,7 +276,7 @@ function restoSemData(valor) {
   return String(valor || '')
     .replace(DATA_NUMERICA, ' ')
     .replace(/\b(depois de amanh[aã]|hoje|amanh[aã])\b/i, ' ')
-    .replace(/\b(segunda|ter[cç]a|quarta|quinta|sexta|s[aá]bado|domingo)(-feira)?\b/gi, ' ')
+    .replace(/(^|[^a-zà-ÿ])(segunda|ter[cç]a|quarta|quinta|sexta|s[aá]bado|domingo)(\s*-?\s*feira)?(?![a-zà-ÿ])/gi, '$1 ')
     .trim();
 }
 
@@ -266,7 +288,7 @@ function ehLinhaSoDeData(linha, hoje) {
   return restoSemData(limpa).replace(/[^a-zÀ-ÿ]/gi, '').length <= 3;
 }
 
-const HORA = /(\d{1,2})\s*(?:[:h.]\s*(\d{2})|h)?\s*(?:hrs|hr|horas|h)?\b/gi;
+const HORA = /(\d{1,2})\s*(?:[:h.]\s*(\d{2})|h)?\s*(?:hrs|hr|hs|horas|h)?\b/gi;
 
 /**
  * Passo 7: "manhã", "tarde", "dia todo" ou uma hora ("11:00 hrs", "11h", "11 horas", "11:00"). Duas horas na mesma
@@ -296,6 +318,77 @@ export function lerPeriodo(valor) {
   }
   if (horas.length === 2 && util.horaParaMin(horas[1]) > util.horaParaMin(horas[0])) return { periodo: 'hora', horaInicio: horas[0], horaFim: horas[1] };
   return { periodo: 'hora', horaInicio: horas[0] };
+}
+
+const SUFIXO_HORA = '(?:hrs|hr|hs|horas|h)?';
+const NUMERO_HORA = '(\\d{1,2})(?:\\s*[:h.]\\s*(\\d{2}))?\\s*' + SUFIXO_HORA + '(?![a-z0-9])';
+const RE_SEQUENCIA = /(?:^|[^a-z])(?:na|em|logo na)\s+sequencia(?![a-z])\s*(?:d[aeo]s?\s+)?(.*)$/;
+const RE_ATE = new RegExp('(?:^|[^a-z])ate\\s+(?:as\\s+|a\\s+)?' + NUMERO_HORA);
+const RE_DEPOIS = new RegExp('(?:^|[^a-z])(?:apos|depois|a partir)\\s+(?:d?[ae]s?\\s+)?' + NUMERO_HORA);
+const RE_AS = new RegExp('(?:^|[^a-z])(?:as|a)\\s+' + NUMERO_HORA);
+const RE_PRIMEIRO = /(?:^|[^a-z0-9])(?:primeir[oa]|1[oa\u{BA}\u{B0}]?)\s+hor(?:ario|a)(?![a-z])/u;
+
+/** "8", "30" vira "08:30"; null fora da faixa de um relógio. */
+function horaValida(h, m) {
+  const hh = Number(h);
+  const mm = m == null || m === '' ? 0 : Number(m);
+  if (!(hh >= 0 && hh <= 23) || !(mm >= 0 && mm <= 59)) return null;
+  return util.minParaHora(hh * 60 + mm);
+}
+
+/**
+ * O "quando" como o grupo escreve (GRUPO-DEZ-2026, seção 3), a partir do que sobra da linha da Data depois de tirar a
+ * data, ou do campo Período: "as 08:30", "13:30", "as 18", "manhã", "de manhã", "dia todo", "agora", "agora pela
+ * manhã", "após 17:30hs", "depois das 17:30", "primeiro horário", "é tarde até 16:30" e "na sequência da entrega de
+ * BC" (ordem na rota, não hora). Nada aqui inventa hora: "na sequência" só devolve o texto, e "agora" só diz que era
+ * agora; quem tem relógio (lerMensagens, com o cabeçalho da mensagem ou ctx.agoraMin) é que transforma em hora.
+ * @param {string} valor
+ * @returns {{quando:'agora'|'primeiro_horario'|'manha'|'tarde'|'dia_todo'|'hora'|'depois_das'|null, hora:string|null,
+ *   horaFim:string|null, ate:string|null, turno:'manha'|'tarde'|null, naSequencia:boolean, sequencia:string}|null}
+ *   `hora` em 'hora' e 'depois_das'; `horaFim` só quando vieram duas horas; `ate` é o "até 16:30"; `turno` é o
+ *   "pela manhã" que acompanha um "agora"; `naSequencia` diz que o texto pede ordem na rota e `sequencia` é o que
+ *   veio depois de "na sequência de" ("entrega de BC"). `quando` fica null quando só veio a sequência ou o "até".
+ *   null quando não há nada disso no texto.
+ */
+export function lerQuando(valor) {
+  const original = compactar(semNegrito(String(valor || '')));
+  if (!original) return null;
+  let norm = alinhado(original);
+  const saida = { quando: null, hora: null, horaFim: null, ate: null, turno: null, naSequencia: false, sequencia: '' };
+  let achou = false;
+  const seq = RE_SEQUENCIA.exec(norm);
+  if (seq) {
+    achou = true;
+    saida.naSequencia = true;
+    saida.sequencia = original.slice(seq.index + seq[0].length - seq[1].length).replace(/[.;,\s]+$/, '').trim();
+    norm = norm.slice(0, seq.index).trim();
+  }
+  const cortar = (m) => { norm = (norm.slice(0, m.index) + ' ' + norm.slice(m.index + m[0].length)).replace(/\s+/g, ' ').trim(); };
+  const ate = RE_ATE.exec(norm);
+  if (ate && horaValida(ate[1], ate[2])) { achou = true; saida.ate = horaValida(ate[1], ate[2]); cortar(ate); }
+  const depois = RE_DEPOIS.exec(norm);
+  if (depois && horaValida(depois[1], depois[2])) {
+    saida.quando = 'depois_das';
+    saida.hora = horaValida(depois[1], depois[2]);
+    cortar(depois);
+  }
+  if (/(?:^|[^a-z])manha(?![a-z])/.test(norm)) saida.turno = 'manha';
+  else if (/(?:^|[^a-z])tarde(?![a-z])/.test(norm)) saida.turno = 'tarde';
+  if (!saida.quando) {
+    /* Hora escrita inteira ("08:30", "13:30", "11h") vence; só sem ela vale o número solto depois de "as" ("as 18"). */
+    let p = lerPeriodo(norm);
+    if (!p || p.periodo !== 'hora') {
+      const as = RE_AS.exec(norm);
+      if (as && horaValida(as[1], as[2])) p = { periodo: 'hora', horaInicio: horaValida(as[1], as[2]) };
+    }
+    if (p && p.periodo === 'hora') { saida.quando = 'hora'; saida.hora = p.horaInicio; saida.horaFim = p.horaFim || null; }
+    else if (RE_PRIMEIRO.test(norm)) saida.quando = 'primeiro_horario';
+    else if (/(?:^|[^a-z])agora(?![a-z])/.test(norm)) saida.quando = 'agora';
+    else if (p && p.periodo === 'dia') saida.quando = 'dia_todo';
+    else if (saida.turno) saida.quando = saida.turno;
+  }
+  if (saida.quando !== 'agora') saida.turno = saida.quando === 'manha' || saida.quando === 'tarde' ? saida.quando : null;
+  return saida.quando || achou ? saida : null;
 }
 
 /* Dois períodos numa linha só (caso 2 da DIRECAO-3 5.1): "separar peça de manhã e decoracao à tarde". Sem \b depois de
@@ -338,6 +431,12 @@ function candidatosUsuario(assinatura, usuarios) {
   /* Nome ou apelido inteiro vence ("Green Cortinas" é uma conta só); só depois o primeiro nome ("ryan santos" é o Ryan). */
   const inteiros = ativos.filter((u) => formas(u).includes(norm));
   if (inteiros.length) return inteiros;
+  /* Dois nomes ("João Vitor", "Maria Eduarda") são o começo do nome completo de uma pessoa só: resolve sem perguntar,
+     mesmo quando o primeiro nome sozinho seria de mais de uma. */
+  if (norm.includes(' ')) {
+    const peloComeco = ativos.filter((u) => chaveDeNome(u.nome).startsWith(norm + ' '));
+    if (peloComeco.length === 1) return peloComeco;
+  }
   const exatos = ativos.filter((u) => primeiros(u).includes(primeiro));
   if (exatos.length) return exatos;
   if (primeiro.length < 4) return [];
@@ -409,7 +508,10 @@ export const LUGARES_CURTOS = [
   { escritos: ['centro'], texto: 'Centro, Itapema, SC', suposicao: 'Supus Itapema para "centro"' },
   { escritos: ['itapema centro', 'centro itapema', 'centro de itapema'], texto: 'Centro, Itapema, SC' },
   { escritos: ['porto belo', 'pb'], texto: 'Porto Belo, SC' },
-  { escritos: ['meia praia', 'meia praia itapema'], texto: 'Meia Praia, Itapema, SC' }
+  { escritos: ['meia praia', 'meia praia itapema'], texto: 'Meia Praia, Itapema, SC' },
+  /* Dezembro de 2026: as duas que o grupo passou a escrever sozinhas no Local. */
+  { escritos: ['floripa', 'florianopolis'], texto: 'Florianópolis, SC' },
+  { escritos: ['morretes', 'morretes itapema'], texto: 'Morretes, Itapema, SC' }
 ];
 
 /** Casa um valor inteiro de Local com a taquigrafia. @returns {{texto:string, suposicao?:string}|null} */
@@ -476,43 +578,102 @@ export function lerPresenca(texto, ctx = {}) {
 /* Registro para o grupo                                               */
 /* ------------------------------------------------------------------ */
 
-function textoDoPeriodo(a) {
-  const periodo = a.periodo || (a.horaInicio ? 'hora' : 'dia');
-  if (periodo === 'hora') return a.horaInicio ? a.horaInicio + ' hrs' : '';
-  return PERIODO_TEXTO[periodo] || '';
+/** O quando de um registro: o campo novo quando existe, senão o período antigo (esquema 3 a 5). */
+function quandoDoRegistro(a) {
+  if (a && QUANDO_TEXTO[a.quando]) return a.quando;
+  if (a && QUANDO_DO_PERIODO[a.periodo]) return a.periodo === 'hora' && !a.horaInicio ? '' : QUANDO_DO_PERIODO[a.periodo];
+  return a && a.horaInicio ? 'hora' : '';
 }
 
 /**
- * O registro no formato exato do fixado (DIRECAO-2 5.1): título com o pino, os seis campos com rótulo em negrito,
- * a assinatura sozinha numa linha e o bloco de status com as três caixas. Campo vazio sai com o rótulo e nada depois.
- * Agendado e Cancelado saem com as três caixas vazias; Cancelado ganha a linha "Cancelado." no fim.
- * @param {object} a agendamento
- * @param {{nomeServico?:string, nomeCliente?:string, nomeCarro?:string, local?:string, assinatura?:string,
- *   tipo?:object|null, cliente?:object|null, veiculo?:object|null, autor?:object|null, statusSimples?:Object<string,string>, pino?:boolean}} [ctx]
- *   os textos já resolvidos (dados.nomeDoServico e companhia) vencem; sem eles, o módulo lê os objetos e por fim o próprio registro
+ * A linha da Data com o quando por extenso, como o grupo escreve (GRUPO-DEZ-2026, seção 3): "15/12 às 08:30",
+ * "16/12, dia todo", "12/12, primeiro horário", "15/12, depois das 17:30", "15/12, manhã". "Agora" sai como a hora em
+ * que foi marcado, porque quem lê a mensagem mais tarde não sabe quando era agora.
+ * @param {object} a agendamento @returns {string}
+ */
+export function textoDaData(a) {
+  if (!a) return '';
+  const dia = a.data ? util.fmtData(a.data).slice(0, 5) : '';
+  const quando = quandoDoRegistro(a);
+  let resto = '';
+  if ((quando === 'hora' || quando === 'agora') && a.horaInicio) return (dia ? dia + ' ' : '') + 'às ' + a.horaInicio;
+  if (quando === 'depois_das' && a.horaInicio) resto = QUANDO_TEXTO.depois_das + ' ' + a.horaInicio;
+  else if (quando === 'primeiro_horario' || quando === 'manha' || quando === 'tarde' || quando === 'dia_todo') resto = QUANDO_TEXTO[quando];
+  return dia && resto ? dia + ', ' + resto : dia || resto;
+}
+
+/** "carona na 02", "carona no Bongô": número e nome terminado em "a" pedem "na". */
+function textoDaCarona(nome) {
+  const n = String(nome || '').trim();
+  if (!n) return 'carona';
+  return 'carona ' + (/^\d/.test(n) || /a$/i.test(n) ? 'na' : 'no') + ' ' + n;
+}
+
+/** Uma parada numa linha: o local e, quando o cliente é outro, "(cliente Fulano)" no fim, que o leitor sabe ler de volta. */
+function textoDaParada(p) {
+  if (!p) return '';
+  const local = compactar(p.localTexto);
+  const cliente = compactar(p.clienteNome);
+  if (local && cliente) return local + ' (cliente ' + cliente + ')';
+  return local || (cliente ? '(cliente ' + cliente + ')' : '');
+}
+
+const comoLista = (valor) => (Array.isArray(valor) ? valor : valor ? [valor] : []).map((v) => compactar(v)).filter(Boolean);
+
+/** O nome de uma pessoa na linha Equipe: o nome curto, ou os dois primeiros nomes quando o curto se repete no cadastro ("João Vitor" e "João Marcelo"), para o leitor não precisar perguntar quem é. */
+function nomeNaEquipe(u, usuarios) {
+  const curto = util.nomeCurto(u.nome);
+  const chave = util.normalizar(curto);
+  const repetido = usuarios.some((x) => x && x.id !== u.id && x.ativo !== false && !x.contaCompartilhada && util.normalizar(util.nomeCurto(x.nome)) === chave);
+  return repetido ? String(u.nome).trim().split(/\s+/).slice(0, 2).join(' ') : curto;
+}
+
+/**
+ * O registro na variante mais completa do grupo (GRUPO-DEZ-2026, seções 2 e 5): título com o pino, depois Data (com o
+ * quando por extenso), Cliente, Tipo de serviço, Local (o principal na linha do rótulo e uma linha por parada),
+ * Veículo (ou "carona na 02"), Equipe (nomes separados por barra) e o bloco de Status com as três caixas. Campo vazio
+ * sai com o rótulo e nada depois. A realizar e Cancelado saem com as três caixas vazias; Cancelado ganha a linha
+ * "Cancelado." no fim. A linha Período deixou de ser escrita (a hora vai na Data); o leitor continua aceitando.
+ * @param {object} a agendamento (lê `quando`, `paradas`, `carona`, `responsaveis` e `responsavelTexto` quando existem)
+ * @param {{nomeServico?:string, nomeCliente?:string, nomeCarro?:string, nomeCarona?:string, local?:string,
+ *   equipe?:string[]|string, assinatura?:string, tipo?:object|null, cliente?:object|null, veiculo?:object|null,
+ *   veiculos?:object[], usuarios?:object[], autor?:object|null, statusSimples?:Object<string,string>, pino?:boolean}} [ctx]
+ *   os textos já resolvidos vencem (dados.nomeDoServico e companhia). `equipe` são os nomes de quem vai, na ordem; sem
+ *   ela o módulo resolve `a.responsaveis` em `ctx.usuarios` (nome curto, ou dois nomes quando o curto se repete) mais `a.responsavelTexto`, e por último usa
+ *   `assinatura` (o chamador antigo). `nomeCarona` é o apelido do carro da carona; sem ele, `a.carona.veiculoId` é
+ *   procurado em `ctx.veiculos`.
  * @returns {string}
  */
 export function mensagemDoServico(a, ctx = {}) {
   const c = ctx || {};
   const nomeServico = primeiroTexto(c.nomeServico, c.tipo && c.tipo.nome, a.tipoLivre);
   const nomeCliente = primeiroTexto(c.nomeCliente, c.cliente && c.cliente.nome, a.clienteNome);
-  const nomeCarro = primeiroTexto(c.nomeCarro, c.veiculo && (c.veiculo.apelido || c.veiculo.nome), a.veiculoTexto);
   const local = primeiroTexto(c.local, util.enderecoCurto(a.endereco), a.localTexto);
-  const assinatura = primeiroTexto(c.assinatura, c.autor && util.nomeCurto(c.autor.nome), a.autorTexto);
+  const carroDaCarona = a.carona && a.carona.veiculoId ? porId(c.veiculos, a.carona.veiculoId) : null;
+  const nomeCarona = a.carona ? primeiroTexto(c.nomeCarona, carroDaCarona && (carroDaCarona.apelido || carroDaCarona.nome)) : '';
+  const carroProprio = a.veiculoId ? porId(c.veiculos, a.veiculoId) : null;
+  /* Carona: o carro resolvido aqui; sem ele, o texto que o chamador antigo já traz pronto em nomeCarro (dados.nomeDoCarro devolve "carona na 02"). */
+  const nomeCarro = a.carona
+    ? (nomeCarona || !/^carona/i.test(String(c.nomeCarro || '').trim()) ? textoDaCarona(nomeCarona) : String(c.nomeCarro).trim())
+    : primeiroTexto(c.nomeCarro, c.veiculo && (c.veiculo.apelido || c.veiculo.nome), carroProprio && (carroProprio.apelido || carroProprio.nome), a.veiculoTexto);
+  let equipe = comoLista(c.equipe);
+  if (!equipe.length && Array.isArray(c.usuarios)) {
+    equipe = (a.responsaveis || []).map((id) => { const u = porId(c.usuarios, id); return u ? nomeNaEquipe(u, c.usuarios) : ''; }).filter(Boolean);
+    if (compactar(a.responsavelTexto)) equipe.push(compactar(a.responsavelTexto));
+  }
+  if (!equipe.length) equipe = comoLista(primeiroTexto(c.assinatura, c.autor && util.nomeCurto(c.autor.nome), a.autorTexto));
   const simples = (c.statusSimples || SIMPLES_PADRAO)[a.status] || 'agendado';
   const campo = (rotulo, valor) => ('• *' + rotulo + ':* ' + semTravessao(valor)).trimEnd();
   const titulo = (c.pino === false ? '' : PINO + ' ') + '*' + TITULO + '*';
   const linhas = [
     titulo, '',
-    campo(ROTULOS.data, a.data ? util.fmtData(a.data).slice(0, 5) : ''),
+    campo(ROTULOS.data, textoDaData(a)),
     campo(ROTULOS.cliente, nomeCliente),
-    campo(ROTULOS.periodo, textoDoPeriodo(a)),
     campo(ROTULOS.tipo, nomeServico),
-    campo(ROTULOS.local, local),
-    campo(ROTULOS.veiculo, nomeCarro),
-    ''
+    campo(ROTULOS.local, local)
   ];
-  if (assinatura) linhas.push(semTravessao(assinatura), '');
+  for (const p of (Array.isArray(a.paradas) ? a.paradas : [])) { const t = textoDaParada(p); if (t) linhas.push(semTravessao(t)); }
+  linhas.push(campo(ROTULOS.veiculo, nomeCarro), campo(ROTULOS.equipe, equipe.join('/')), '');
   linhas.push('• *' + ROTULOS.status + ':*');
   for (const caixa of CAIXAS_STATUS) linhas.push((simples === caixa.chave ? '( x ) ' : '( ) ') + caixa.rotulo);
   if (simples === 'cancelado') linhas.push('', 'Cancelado.');
@@ -737,6 +898,130 @@ function definirPessoas(sel, ctx) {
   };
 }
 
+/** Linha só de menções: "@Éder  @ryan", "@dani @eu", "@lenilza". @returns {string[]|null} os nomes, sem o arroba */
+function lerMencoes(linha) {
+  const limpa = semNegrito(semMarcador(linha));
+  if (!/^@/.test(limpa)) return null;
+  const nomes = limpa.split('@').map((p) => compactar(p.replace(/[~,;]+/g, ' ')).replace(/\s+e$/i, '').trim()).filter(Boolean);
+  return nomes.length ? nomes : null;
+}
+
+/**
+ * Uma linha solta que é só gente ("Leni/Mari/Maria Eduarda", "Felipe,nena", "Felipe/Fran"): todo pedaço casa com
+ * alguém do cadastro, ou sobra um nome curto só numa lista com separador. Serve para não confundir a lista de nomes
+ * com uma parada do Local, e para aceitar como assinatura uma lista maior que os 24 caracteres de pareceAssinatura.
+ * @returns {object|null} a leitura de lerAssinatura, ou null quando a linha não é só gente
+ */
+function linhaDeNomes(texto, ctx) {
+  const limpa = semNegrito(semMarcador(texto));
+  if (!limpa || limpa.length > 80 || limpa.includes(':') || /\d/.test(limpa)) return null;
+  const r = lerAssinatura(limpa, ctx.usuarios, ctx);
+  const casados = r.ids.length + r.ambiguos.length;
+  if (!casados) return null;
+  if (!r.texto) return r;
+  const sobras = r.texto.split(', ');
+  return /[\/,&+]/.test(limpa) && sobras.length === 1 && sobras[0].split(' ').length <= 2 ? r : null;
+}
+
+/**
+ * A Equipe da rodada de dezembro: o campo "Equipe: Felipe/Fran" e as menções com @ ("@Éder @ryan"), juntos quando
+ * vierem os dois. Diferente da assinatura antiga, aqui quem agenda pode não estar na equipe (despacho): os casados
+ * são os responsáveis e quem cria é quem postou (o remetente do cabeçalho copiado, senão quem está colando).
+ * "@eu" é quem postou. Pedaço que não é nome ("irei às 7:45") vai para as observações, não para "quem vai".
+ */
+function definirEquipe(textoEquipe, mencoes, postou, ctx) {
+  const quemCola = ctx.usuario && ctx.usuario.id ? ctx.usuario : null;
+  const autor = postou || quemCola;
+  const partes = [];
+  if (textoEquipe) partes.push(textoEquipe);
+  if (mencoes.length) partes.push(mencoes.join('/'));
+  const assinatura = partes.join('/');
+  const r = lerAssinatura(assinatura, ctx.usuarios, Object.assign({}, ctx, { usuario: autor ? { id: autor.id } : null }));
+  const sobras = r.texto ? r.texto.split(', ') : [];
+  const ehNome = (t) => !/\d/.test(t) && t.split(' ').length <= 3;
+  return {
+    criadoPor: autor ? autor.id : (r.ids[0] || null), responsaveis: r.ids.slice(), autorTexto: '',
+    responsavelTexto: semTravessao(sobras.filter(ehNome).join(', ')), autorId: postou ? postou.id : null,
+    assinatura: compactar(assinatura), ambiguos: r.ambiguos, avisos: r.avisos, obs: sobras.filter((t) => !ehNome(t)), fonte: textoEquipe ? 'equipe' : 'mencoes'
+  };
+}
+
+/**
+ * Casa o texto do campo Veículo com a frota: apelido, nome e os apelidos de leitura do cadastro (`veiculo.apelidos`,
+ * como "bongo", "onix", "a 02"), tudo sem acento. "a 02", "na 02" e "o bongô" perdem o artigo antes de comparar.
+ * Igualdade vence; sem ela, inclusão com resultado único. @returns {object|null}
+ */
+function casarVeiculo(valor, ctx) {
+  const lista = (ctx.veiculos || []).filter((v) => v && v.ativo !== false);
+  const chave = (t) => util.normalizar(t).replace(/[.,;!]+/g, ' ').replace(/\s+/g, ' ').trim();
+  const norm = chave(valor).replace(/^(?:com\s+)?(?:as?|os?|n[ao]s?|d[ao]s?|de)\s+/, '');
+  if (!norm) return null;
+  const nomes = (v) => util.unicos([v.apelido, v.nome].concat(Array.isArray(v.apelidos) ? v.apelidos : []).map(chave).filter(Boolean));
+  const exatos = lista.filter((v) => nomes(v).includes(norm));
+  if (exatos.length) return exatos.length === 1 ? exatos[0] : null;
+  const parciais = lista.filter((v) => nomes(v).some((n) => n.includes(norm) || norm.includes(n)));
+  return parciais.length === 1 ? parciais[0] : null;
+}
+
+const RE_CARONA = /^(?:(?:vou|vai|vamos|irei)\s+)?(?:de\s+)?carona(?![a-z])[\s,:]*(?:com\s+)?(?:(?:n[ao]s?|d[ao]s?|[ao]s?|em)\s+)?(.*)$/;
+
+/** Uma linha de parada do Local: "Ed. Costa Esmeralda (Centro)", ou com o cliente no fim, "(cliente Otávio)". */
+function lerParada(linha) {
+  let texto = compactar(semNegrito(semMarcador(linha)));
+  let clienteNome = '';
+  const m = /\(\s*cliente\s+([^()]+)\)\s*$/i.exec(texto);
+  if (m) { clienteNome = compactar(m[1]); texto = texto.slice(0, m.index).trim(); }
+  const curto = texto ? lugarCurto(texto) : null;
+  return { clienteNome: semTravessao(clienteNome), localTexto: semTravessao(curto ? curto.texto : texto) };
+}
+
+/**
+ * O quando de um item, já com as horas (GRUPO-DEZ-2026, seção 5). `base.quando` vem de lerQuando; os caminhos antigos
+ * (lista, texto livre, dois períodos) só trazem `base.periodo`, que cai no mesmo lugar de antes.
+ * - hora: a hora lida, fim pela duração do tipo; depois_das: a hora como início aproximado; primeiro_horario: o começo
+ *   da manhã do dia, aproximado; manha, tarde e dia_todo: as faixas do dia (ctx.horasDoPeriodo);
+ * - agora: a hora da mensagem (cabeçalho copiado) ou do relógio de quem cola (ctx.agoraMin), arredondada para 5 min,
+ *   quando a data é hoje e o "pela manhã" bate com o relógio; senão vira o turno escrito ou dia todo, com aviso;
+ * - "até 16:30" encurta o fim.
+ */
+function resolverQuando(base, tipo, ctx) {
+  const iso = base.data || ctx.hoje;
+  const dur = tipo && Number(tipo.duracaoPadraoMin) > 0 ? Number(tipo.duracaoPadraoMin) : DURACAO_SEM_TIPO_MIN;
+  const fimDe = (ini) => util.minParaHora(Math.min(util.horaParaMin(ini) + dur, 23 * 60 + 59));
+  const avisos = [];
+  let quando = QUANDO_TEXTO[base.quando] ? base.quando : (QUANDO_DO_PERIODO[base.periodo] || 'dia_todo');
+  let horaInicio = base.horaInicio || null;
+  let horaFim = base.horaFim || null;
+  if (quando === 'agora') {
+    const temRelogioDaMensagem = typeof base.relogio === 'number';
+    const relogio = temRelogioDaMensagem ? base.relogio : (typeof ctx.agoraMin === 'number' ? ctx.agoraMin : util.agoraMin());
+    const turnoDoRelogio = relogio < 13 * 60 ? 'manha' : 'tarde';
+    if ((temRelogioDaMensagem || iso === ctx.hoje) && (!base.turno || base.turno === turnoDoRelogio)) {
+      horaInicio = util.minParaHora(Math.min(util.arredondarMin(relogio, 5, 'perto'), 23 * 60 + 55));
+      horaFim = null;
+      quando = iso === ctx.hoje ? 'agora' : 'hora';
+    } else if (base.turno) quando = base.turno;
+    else { quando = 'dia_todo'; avisos.push(AVISO_AGORA_SEM_HORA); }
+  }
+  if ((quando === 'hora' || quando === 'depois_das') && !horaInicio) quando = 'dia_todo';
+  let saida;
+  if (quando === 'hora' || quando === 'agora') {
+    saida = { quando, periodo: 'hora', horaInicio, horaFim: horaFim || fimDe(horaInicio), horaAproximada: false };
+  } else if (quando === 'depois_das') {
+    saida = { quando, periodo: 'hora', horaInicio, horaFim: fimDe(horaInicio), horaAproximada: true };
+  } else if (quando === 'primeiro_horario') {
+    const manha = horasDoRegistro(iso, 'manha', null, null, tipo, ctx);
+    saida = { quando, periodo: 'manha', horaInicio: manha.horaInicio, horaFim: fimDe(manha.horaInicio), horaAproximada: true };
+  } else {
+    const periodo = PERIODO_DO_QUANDO[quando];
+    const h = horasDoRegistro(iso, periodo, null, null, tipo, ctx);
+    saida = { quando, periodo, horaInicio: h.horaInicio, horaFim: h.horaFim, horaAproximada: true };
+  }
+  if (base.ate && util.horaParaMin(base.ate) > util.horaParaMin(saida.horaInicio)) saida.horaFim = base.ate;
+  saida.avisos = avisos;
+  return saida;
+}
+
 /** Horas de início e fim conforme o período, o tipo e a data (as faixas de regras.horasDoPeriodo quando vierem). */
 function horasDoRegistro(data, periodo, horaInicio, horaFim, tipo, ctx) {
   const iso = data || ctx.hoje;
@@ -766,24 +1051,46 @@ function sugerirCliente(nome, ctx) {
  */
 function montarItem(base, ctx) {
   const tipos = (ctx.tipos || []).filter((t) => t && t.ativo !== false);
-  const tipo = base.tipoTexto ? casarCadastro(base.tipoTexto, tipos, ['nome'], { exato: !!base.tipoExato }) : null;
+  /* Tipo de serviço no grupo é sempre texto livre ("entrega de banquetas", "natal e medidas"). Só o nome igual ao do
+     cadastro vira o tipo cadastrado; um tipo parecido ("Entrega") empresta o setor e a duração, e o texto da pessoa
+     fica inteiro, porque é nele que está o que vai ser feito. */
+  const tipo = base.tipoTexto ? casarCadastro(base.tipoTexto, tipos, ['nome'], { exato: true }) : null;
+  const parecido = !tipo && base.tipoTexto && !base.tipoExato ? casarCadastro(base.tipoTexto, tipos, ['nome']) : null;
   const avisos = base.avisos.slice();
   if (!base.tipoTexto) avisos.push('Sem tipo de serviço: escreva o que vai fazer antes de gravar');
   if (!base.data) avisos.push(AVISO_SEM_DATA);
-  const horas = horasDoRegistro(base.data, base.periodo, base.horaInicio || null, base.horaFim || null, tipo, ctx);
-  const veiculo = base.veiculoTexto ? casarCadastro(base.veiculoTexto, (ctx.veiculos || []).filter((v) => v && v.ativo !== false), ['apelido', 'nome']) : null;
-  const status = base.status || 'confirmado';
+  const horas = resolverQuando(base, tipo || parecido, ctx);
+  for (const aviso of horas.avisos) avisos.push(aviso);
+  /* Carona (GRUPO-DEZ-2026 1.5): a pessoa vai de passageira num carro que já está em outro serviço. O carro casado
+     vai em `carona`, nunca em `veiculoId`, para não reservar o carro; sem casar, o texto inteiro fica no veículo. */
+  const carroDaCarona = base.caronaTexto != null ? casarVeiculo(base.caronaTexto, ctx) : null;
+  const ehCarona = base.caronaTexto != null;
+  if (ehCarona && !carroDaCarona) avisos.push('Carona sem carro reconhecido: escolha em qual carro');
+  const veiculo = !ehCarona && base.veiculoTexto ? casarVeiculo(base.veiculoTexto, ctx) : null;
+  let status = base.status || 'confirmado';
+  /* A caixa "Em andamento" já nasce marcada no grupo (GRUPO-DEZ-2026 1.7): serviço de data futura, ou de hoje com hora
+     marcada que ainda não chegou (só com o relógio de ctx.agoraMin), é A realizar. */
+  if (status === 'em_andamento' && base.data) {
+    const futuro = base.data > ctx.hoje || (base.data === ctx.hoje && typeof ctx.agoraMin === 'number' && horas.periodo === 'hora' && util.horaParaMin(horas.horaInicio) > ctx.agoraMin);
+    if (futuro) { status = 'confirmado'; avisos.push(AVISO_CAIXA_FUTURA); }
+  }
   if (status === 'nao_realizado') avisos.push('Marcado como não realizado sem motivo: informe o motivo na conferência');
+  if (base.sequencia) avisos.push(AVISO_SEQUENCIA);
   const pessoas = base.pessoas;
+  const obs = base.obs.concat(pessoas.obs || []);
   const campos = {
-    tipoId: tipo ? tipo.id : null, tipoLivre: tipo ? '' : semTravessao(base.tipoTexto), setorId: tipo ? (tipo.setorPadrao || null) : null,
-    data: base.data || null, periodo: base.periodo, horaInicio: horas.horaInicio, horaFim: horas.horaFim, horaAproximada: base.periodo !== 'hora',
+    tipoId: tipo ? tipo.id : null, tipoLivre: tipo ? '' : semTravessao(base.tipoTexto), setorId: (tipo || parecido) ? ((tipo || parecido).setorPadrao || null) : null,
+    data: base.data || null, quando: horas.quando, periodo: horas.periodo, horaInicio: horas.horaInicio, horaFim: horas.horaFim, horaAproximada: horas.horaAproximada,
     clienteId: null, clienteNome: semTravessao(base.clienteNome), endereco: null, localTexto: semTravessao(base.localTexto),
-    veiculoId: veiculo ? veiculo.id : null, veiculoTexto: veiculo ? '' : semTravessao(base.veiculoTexto),
+    paradas: (base.paradas || []).filter((p) => p && (p.localTexto || p.clienteNome)),
+    veiculoId: veiculo ? veiculo.id : null,
+    veiculoTexto: ehCarona ? (carroDaCarona ? '' : semTravessao(compactar('carona ' + base.caronaTexto))) : (veiculo ? '' : semTravessao(base.veiculoTexto)),
+    carona: carroDaCarona ? { veiculoId: carroDaCarona.id } : null,
     responsaveis: pessoas.responsaveis, responsavelTexto: pessoas.responsavelTexto, equipeId: null, semCarroConfirmado: false,
     criadoPor: pessoas.criadoPor, autorTexto: pessoas.autorTexto,
+    cientes: [], depoisDeId: null,
     status, motivoNaoRealizado: null,
-    obs: semTravessao(base.obs.filter(Boolean).join('\n')),
+    obs: semTravessao(obs.filter(Boolean).join('\n')),
     mensagemOriginal: base.mensagemOriginal,
     origem: 'whatsapp',
     confianca: base.confianca
@@ -791,7 +1098,10 @@ function montarItem(base, ctx) {
   return {
     campos, avisos: avisos.concat(pessoas.avisos), clienteSugerido: sugerirCliente(base.clienteNome, ctx),
     assinatura: pessoas.assinatura, autorId: pessoas.autorId, confianca: base.confianca,
-    ambiguos: pessoas.ambiguos, suposicoes: base.suposicoes || []
+    ambiguos: pessoas.ambiguos, suposicoes: base.suposicoes || [],
+    equipeLidaDe: pessoas.fonte || (pessoas.assinatura ? 'assinatura' : ''),
+    tipoParecido: parecido ? { id: parecido.id, nome: parecido.nome } : null,
+    sequencia: base.sequencia ? { texto: base.sequencia } : null
   };
 }
 
@@ -840,47 +1150,75 @@ function lerBloco(bloco, ctx, indice, opcoes = {}) {
     }
   }
   const avisos = [];
-  const campos = { data: '', cliente: '', periodo: '', tipo: '', local: '', veiculo: '' };
+  const campos = { data: '', cliente: '', periodo: '', tipo: '', local: '', veiculo: '', equipe: '' };
   const vistos = new Set();
   const obs = [];
   const soltas = [];
   const posStatus = [];
+  const mencoes = [];
+  const paradas = [];
   let rotulos = 0;
   let algumaCaixa = false;
   let statusMarcado = null;
+  let statusEscrito = null;
   let dentroDoStatus = false;
+  /* O campo da linha imediatamente anterior, sem linha em branco no meio: é o que permite ler o valor na linha de
+     baixo ("Tipo de serviço:" e depois "Instalação de trilhos") e o Local em várias linhas (uma parada por linha). */
+  let anterior = null;
+  const tirarMencoes = (valor) => {
+    const pos = String(valor || '').indexOf('@');
+    if (pos < 0) return String(valor || '');
+    for (const nome of (lerMencoes(valor.slice(pos)) || [])) mencoes.push(nome);
+    return valor.slice(0, pos).trim();
+  };
 
   for (const linha of bloco.linhas) {
-    if (!linha.trim()) continue;
+    if (!linha.trim()) { anterior = null; continue; }
     const caixa = lerLinhaStatus(linha);
     if (caixa) {
       algumaCaixa = true;
+      anterior = null;
       if (caixa.marcado && (!statusMarcado || PESO_STATUS[caixa.status] > PESO_STATUS[statusMarcado])) statusMarcado = caixa.status;
       continue;
     }
+    /* Menções com @ (variantes de cortinas e da vendedora): quem foi marcado é a equipe, esteja a linha depois do
+       veículo ou depois do "Status: a realizar". */
+    const marcados = lerMencoes(linha);
+    if (marcados) { for (const nome of marcados) mencoes.push(nome); anterior = null; continue; }
     const campo = lerCampo(linha);
     if (campo && campo.campo === 'status') {
       dentroDoStatus = true;
+      anterior = null;
       rotulos++;
-      /* "Status: Em andamento" escrito no rótulo (defeito 6): o texto solto vale como a caixa marcada. */
-      if (campo.valor) { const s = lerStatus(campo.valor); if (s) statusMarcado = s; }
+      /* "Status: Em andamento" ou "Status: a realizar" escrito no rótulo (defeito 6): o texto solto vale como a caixa. */
+      const valor = tirarMencoes(campo.valor);
+      if (valor) { const st = lerStatus(valor); if (st) statusEscrito = st; }
       continue;
     }
-    if (campo && campo.campo === 'obs') { rotulos++; if (campo.valor) obs.push(campo.valor); continue; }
+    if (campo && campo.campo === 'obs') { rotulos++; anterior = null; if (campo.valor) obs.push(campo.valor); continue; }
     if (campo && campo.campo) {
       rotulos++;
+      dentroDoStatus = false;
       /* O mesmo rótulo duas vezes no mesmo bloco: o primeiro vale, o segundo vira observação. */
-      if (vistos.has(campo.campo)) { if (campo.valor) obs.push(campo.rotulo + ': ' + campo.valor); continue; }
+      if (vistos.has(campo.campo)) { anterior = null; if (campo.valor) obs.push(campo.rotulo + ': ' + campo.valor); continue; }
       vistos.add(campo.campo);
-      campos[campo.campo] = campo.valor;
+      campos[campo.campo] = campo.campo === 'veiculo' ? tirarMencoes(campo.valor) : campo.valor;
+      anterior = campo.campo;
       continue;
     }
     if (campo) {
+      anterior = null;
       avisos.push('Não entendi o campo "' + campo.rotulo + '", ficou nas observações');
       obs.push(campo.rotulo + ': ' + campo.valor);
       continue;
     }
     if (dentroDoStatus) { posStatus.push(linha); continue; }
+    if (anterior && ['tipo', 'cliente', 'local'].includes(anterior) && !linhaDeNomes(linha, ctx)) {
+      const texto = compactar(semNegrito(semMarcador(linha)));
+      if (!campos[anterior]) { campos[anterior] = texto; continue; }
+      if (anterior === 'local') { paradas.push(lerParada(linha)); continue; }
+    }
+    anterior = null;
     soltas.push(linha);
   }
 
@@ -889,30 +1227,38 @@ function lerBloco(bloco, ctx, indice, opcoes = {}) {
 
   /* Só caixas, sem título e sem data: é o status de um registro que já existe (F6). */
   if (!bloco.titulo && !campos.data && algumaCaixa && !Object.values(campos).some(Boolean) && !obs.length) {
-    return { itens: [], presencas: [], avisos: [AVISO_STATUS_SOLTO], statusSolto: statusMarcado || 'confirmado' };
+    return { itens: [], presencas: [], avisos: [AVISO_STATUS_SOLTO], statusSolto: statusMarcado || statusEscrito || 'confirmado' };
   }
 
-  /* Data, e o resto da linha da data quando traz hora ("24/09 - 11:30", caso 4). */
+  /* Status: a caixa marcada e o texto escrito, vence o mais avançado. Uma exceção, da variante da vendedora: "Status:
+     a realizar" escrito vence a caixa Em andamento, que no grupo já nasce marcada (GRUPO-DEZ-2026 1.7). */
+  let status = statusMarcado;
+  if (statusEscrito && (!status || PESO_STATUS[statusEscrito] > PESO_STATUS[status] || (statusEscrito === 'confirmado' && status === 'em_andamento'))) status = statusEscrito;
+
+  /* Data, e o resto da linha da data quando traz a hora ou o quando ("15/12 as 08:30", "16/12 quarta-feira dia todo",
+     "15/12 terça - feira após 17:30hs"). O campo Período, quando existe, manda ("agora pela manhã"). */
   let data = campos.data ? lerData(campos.data, hoje) : null;
-  let periodo = 'dia';
-  let horaInicio = null;
-  let horaFim = null;
   if (campos.data && !data) avisos.push('A data "' + campos.data + '" não é uma data que eu entenda');
-  if (data && !campos.periodo) {
-    const p = lerPeriodo(restoSemData(campos.data));
-    if (p) { periodo = p.periodo; horaInicio = p.horaInicio || null; horaFim = p.horaFim || null; }
-  }
+  const daData = data ? lerQuando(restoSemData(campos.data)) : null;
+  let q = daData;
   if (campos.periodo) {
-    const p = lerPeriodo(campos.periodo);
-    if (!p) {
+    const doPeriodo = lerQuando(campos.periodo);
+    if (!doPeriodo) {
       avisos.push('Não entendi o período "' + campos.periodo + '", ficou como dia todo');
       obs.push(ROTULOS.periodo + ': ' + campos.periodo);
     } else {
-      periodo = p.periodo;
-      horaInicio = p.horaInicio || null;
-      horaFim = p.horaFim || null;
+      q = Object.assign({}, doPeriodo);
+      if (daData && daData.naSequencia && !q.naSequencia) { q.naSequencia = true; q.sequencia = daData.sequencia; }
+      if (!q.quando && daData && daData.quando) Object.assign(q, { quando: daData.quando, hora: daData.hora, horaFim: daData.horaFim, turno: daData.turno });
     }
   }
+  const cab = bloco.cabecalho;
+  /* "Agora" precisa de relógio: a hora do cabeçalho copiado vale quando a mensagem é do mesmo dia da data escrita. */
+  const relogio = cab && cab.hora && data && lerData(cab.data, hoje) === data ? util.horaParaMin(cab.hora) : null;
+  if (q && q.ate) obs.push('Até ' + q.ate);
+  /* "Na sequência da entrega de BC" é ordem na rota, não hora: vira observação e sinaliza a sequência para a conferência. */
+  if (q && q.naSequencia) obs.push(q.sequencia ? 'Na sequência de: ' + q.sequencia : 'Na sequência de outro serviço');
+  const sequencia = q && q.naSequencia ? (q.sequencia || 'outro serviço') : '';
 
   /* Local: taquigrafia só quando é o valor inteiro (caso 8); endereço passa intocado. */
   const suposicoes = [];
@@ -923,33 +1269,55 @@ function lerBloco(bloco, ctx, indice, opcoes = {}) {
     if (curto.suposicao) { suposicoes.push(curto.suposicao); avisos.push(curto.suposicao); }
   }
 
-  /* Assinatura: linhas soltas (a última primeiro), linhas depois do status que casam alguém, depois o preâmbulo. */
+  /* Veículo: "carona na 02" não é carro do serviço, é carona. */
+  let veiculoTexto = campos.veiculo;
+  let caronaTexto = null;
+  const carona = veiculoTexto ? RE_CARONA.exec(util.normalizar(veiculoTexto).trim()) : null;
+  if (carona) { caronaTexto = carona[1].trim(); veiculoTexto = ''; }
+
+  /* Quem vai. Rodada de dezembro: o campo Equipe e as menções mandam, e quem agenda pode não estar na equipe. Sem
+     nenhum dos dois vale a assinatura de antes: linhas soltas (a última primeiro), linhas depois do status que casam
+     alguém, depois o preâmbulo; uma lista de nomes inteira ("Leni/Mari/Maria Eduarda") vale mesmo passando de 24
+     caracteres. */
   const limpa = (l) => semNegrito(semMarcador(l));
-  const candidatas = soltas.slice().reverse().map(limpa).filter(pareceAssinatura);
-  const depoisDoStatus = posStatus.map(limpa).filter((l) => pareceAssinatura(l) && (() => { const r = lerAssinatura(l, ctx.usuarios, ctx); return r.ids.length || r.ambiguos.length; })());
-  const doPreambulo = bloco.preambulo.slice().reverse().map(limpa).filter(pareceAssinatura);
-  const sel = escolherAssinatura(candidatas.concat(depoisDoStatus, doPreambulo), ctx);
-  const pessoas = definirPessoas(sel, ctx);
+  const assina = (l) => pareceAssinatura(l) || !!linhaDeNomes(l, ctx);
+  const casaAlguem = (l) => { const r = lerAssinatura(l, ctx.usuarios, ctx); return r.ids.length > 0 || r.ambiguos.length > 0; };
+  const candidatas = soltas.slice().reverse().map(limpa).filter(assina);
+  const depoisDoStatus = posStatus.map(limpa).filter((l) => assina(l) && casaAlguem(l));
+  const doPreambulo = bloco.preambulo.slice().reverse().map(limpa).filter(assina);
+  let pessoas;
+  let assinaturaUsada = '';
+  if (campos.equipe || mencoes.length) {
+    const remetente = cab ? casarUsuario(cab.remetente, ctx.usuarios) : null;
+    pessoas = definirEquipe(campos.equipe, mencoes, remetente && !remetente.contaCompartilhada ? remetente : null, ctx);
+  } else {
+    const sel = escolherAssinatura(candidatas.concat(depoisDoStatus, doPreambulo), ctx);
+    pessoas = definirPessoas(sel, ctx);
+    assinaturaUsada = sel.assinatura;
+  }
+  const ehAssinatura = (l, lista) => (assinaturaUsada ? l === assinaturaUsada || lista.includes(l) : false);
   for (const linha of soltas) {
     const l = limpa(linha);
-    if (l && l !== sel.assinatura && !candidatas.includes(l)) obs.push(l);
+    if (l && !ehAssinatura(l, candidatas)) obs.push(l);
   }
   for (const linha of posStatus) {
     const l = limpa(linha);
-    if (l && l !== sel.assinatura && !depoisDoStatus.includes(l)) obs.push(l);
+    if (l && !ehAssinatura(l, depoisDoStatus)) obs.push(l);
   }
 
   const base = {
-    data, periodo, horaInicio, horaFim, clienteNome: campos.cliente, localTexto, veiculoTexto: campos.veiculo,
-    status: statusMarcado || 'confirmado', obs, pessoas, avisos, suposicoes, confianca: 'alta',
+    data, quando: q ? q.quando : null, turno: q ? q.turno : null, ate: q ? q.ate : null, relogio, sequencia,
+    periodo: 'dia', horaInicio: q ? q.hora : null, horaFim: q ? q.horaFim : null,
+    clienteNome: campos.cliente, localTexto, paradas, veiculoTexto, caronaTexto,
+    status: status || 'confirmado', obs, pessoas, avisos, suposicoes, confianca: 'alta',
     mensagemOriginal: bloco.cru.join('\n').trim(), tipoTexto: campos.tipo, tipoExato: false
   };
 
   /* Dois períodos na mesma linha (caso 2): um registro de manhã e outro à tarde, cada um com o seu texto. */
   const dois = campos.tipo ? DOIS_PERIODOS.exec(campos.tipo) : null;
   if (dois && dois[1].trim() && dois[2].trim()) {
-    const manha = Object.assign({}, base, { periodo: 'manha', horaInicio: null, horaFim: null, tipoTexto: dois[1].trim(), tipoExato: true });
-    const tarde = Object.assign({}, base, { periodo: 'tarde', horaInicio: null, horaFim: null, tipoTexto: dois[2].trim(), tipoExato: true, avisos: [] });
+    const manha = Object.assign({}, base, { quando: 'manha', turno: null, ate: null, periodo: 'manha', horaInicio: null, horaFim: null, tipoTexto: dois[1].trim(), tipoExato: true });
+    const tarde = Object.assign({}, base, { quando: 'tarde', turno: null, ate: null, periodo: 'tarde', horaInicio: null, horaFim: null, tipoTexto: dois[2].trim(), tipoExato: true, avisos: [] });
     return { itens: [montarItem(manha, ctx), montarItem(tarde, ctx)], presencas: [], avisos: [], statusSolto: null };
   }
   return { itens: [montarItem(base, ctx)], presencas: [], avisos: [], statusSolto: null };
@@ -1056,11 +1424,64 @@ function cortarPor(texto, regex) {
 const HORA_SOLTA = /\b\d{1,2}:\d{2}\s*(?:hrs|hr|horas|h)?\b|\b\d{1,2}\s*h(?:rs|oras)?\b/;
 const FRASE_PERIODO = /\b(?:agora\s+)?(?:de\s+|pela\s+|a\s+|na\s+|no\s+)?(?:manha|tarde|dia todo|dia inteiro)\b\s*,?/;
 const FRASE_CLIENTE = /\b(?:no|na|do|da|o|a)?\s*cliente\s+([^,.;]+)[,.;]?/i;
+/* O dia da semana que acompanha a data escrita em número ("12/12 sábado", "15/12 terça - feira"): é redundante. */
+const DIA_SEMANA_SOLTO = /(?:^|[^a-z])(?:segunda|terca|quarta|quinta|sexta|sabado|domingo)(?:\s*-?\s*feira)?(?![a-z])/;
+const FRASE_AGORA = /(?:^|[^a-z])agora(?![a-z])/;
+const FRASE_CARONA = /(?:^|[^a-z])(?:(?:vou|vai|vamos|irei)\s+)?(?:de\s+)?carona(?![a-z])(?:\s+com)?(?:\s+(?:n[ao]s?|d[ao]s?|[ao]s?|em))?(?:\s+([a-z0-9]+))?/;
+/* Palavra antes de um número que faz dele endereço, e não o carro "02" ou "06". */
+const ANTES_DE_NUMERO_DE_ENDERECO = /(?:rua|r|av|avenida|apto|ap|apartamento|sala|numero|n|casa|lote|bloco|quadra|km|sl)\.?$/;
+
+/** Como cortarPor, mas só a primeira ocorrência. */
+function cortarPrimeiro(texto, regex) {
+  const m = new RegExp(regex.source, regex.flags.replace('g', '')).exec(alinhado(texto));
+  return m ? texto.slice(0, m.index) + ' ' + texto.slice(m.index + m[0].length) : texto;
+}
 
 /**
- * Caso 3 (DIRECAO-3 5.1): texto corrido sem modelo. Data por "hoje", "amanhã", dia da semana ou dd/mm (senão hoje);
- * período por "de manhã", "à tarde" ou uma hora; cliente só quando a palavra "cliente" está escrita certa; assinatura na
- * última linha; o resto vira o que vai ser feito. Confiança baixa, e sempre com o aviso para conferir.
+ * O carro escrito no meio de uma linha solta ("... BC bongô", "... morretes carona na 02", "... floripa 06"). A carona
+ * vem primeiro, porque "carona na 02" não reserva a 02. Carro chamado por número só vale com "na", "no" ou "com a" na
+ * frente, ou no fim da linha sem palavra de endereço antes ("rua 02" continua sendo rua).
+ * @returns {{corpo:string, veiculoTexto:string, caronaTexto:string|null}}
+ */
+function carroNoTexto(corpo, ctx) {
+  const norm = alinhado(corpo);
+  const carona = FRASE_CARONA.exec(norm);
+  if (carona) {
+    const carro = carona[1] ? casarVeiculo(carona[1], ctx) : null;
+    const fim = carona.index + carona[0].length - (carona[1] && !carro ? carona[1].length : 0);
+    return { corpo: corpo.slice(0, carona.index) + ' ' + corpo.slice(fim), veiculoTexto: '', caronaTexto: carro ? carona[1] : '' };
+  }
+  const chave = (t) => util.normalizar(t).replace(/\s+/g, ' ').trim();
+  const nomes = [];
+  for (const v of (ctx.veiculos || []).filter((x) => x && x.ativo !== false)) {
+    for (const n of util.unicos([v.apelido, v.nome].concat(Array.isArray(v.apelidos) ? v.apelidos : []).map(chave).filter(Boolean))) nomes.push({ n, v });
+  }
+  nomes.sort((x, y) => y.n.length - x.n.length);
+  for (const { n, v } of nomes) {
+    const re = new RegExp('(?:^|[^a-z0-9])((?:com\\s+)?(?:n[ao]|[ao])\\s+)?' + n.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '(?![a-z0-9])');
+    const m = re.exec(norm);
+    if (!m) continue;
+    const artigo = m[1] || '';
+    const inicio = m.index + m[0].length - n.length - artigo.length;
+    const fim = m.index + m[0].length;
+    if (/^\d+$/.test(n)) {
+      const comPreposicao = /^(?:com\s+[ao]|n[ao])\s+$/.test(artigo);
+      const noFim = !norm.slice(fim).replace(/[^a-z0-9]/g, '');
+      const antes = norm.slice(0, inicio).trim();
+      if (!comPreposicao && !(noFim && antes && !ANTES_DE_NUMERO_DE_ENDERECO.test(antes))) continue;
+    }
+    return { corpo: corpo.slice(0, inicio) + ' ' + corpo.slice(fim), veiculoTexto: v.apelido || v.nome || n, caronaTexto: null };
+  }
+  return { corpo, veiculoTexto: '', caronaTexto: null };
+}
+
+/**
+ * Caso 3 (DIRECAO-3 5.1): texto corrido sem modelo, que é também a linha do "Escrever como no grupo" da tela Agendar
+ * ("16/12 08:30 instalação de trilhos BC bongô"). Data por "hoje", "amanhã", dia da semana ou dd/mm (senão hoje); o
+ * quando pelas formas da seção 3 de GRUPO-DEZ-2026 (lerQuando: hora, "as 18", manhã, tarde, dia todo, agora, primeiro
+ * horário, "após 17:30hs", "até 16:30"); o carro pela frota ou "carona na 02"; a equipe pelas menções com @; "na
+ * sequência de ..." no fim da linha; cliente só quando a palavra "cliente" está escrita certa; assinatura na última
+ * linha; o resto vira o que vai ser feito. Confiança baixa, e sempre com o aviso para conferir.
  */
 function lerTextoLivre(bloco, todas, cru, ctx) {
   const linhas = todas.filter((l) => !ehSaudacao(l));
@@ -1086,22 +1507,46 @@ function lerTextoLivre(bloco, todas, cru, ctx) {
   const norm = alinhado(corpo);
   const mNum = DATA_NUMERICA.exec(norm);
   if (mNum) data = lerData(mNum[0], ctx.hoje);
-  if (data) corpo = cortarPor(corpo, DATA_NUMERICA);
+  if (data) corpo = cortarPrimeiro(cortarPor(corpo, DATA_NUMERICA), DIA_SEMANA_SOLTO);
   else {
     const mPal = DATA_PALAVRA.exec(norm);
     if (mPal) { data = lerData(mPal[1], ctx.hoje); if (data) corpo = cortarPor(corpo, new RegExp('\\b' + mPal[0] + '\\b')); }
   }
   if (!data) data = ctx.hoje;
 
-  const p = lerPeriodo(corpo);
-  let periodo = 'dia';
-  let horaInicio = null;
-  let horaFim = null;
-  if (p) {
-    periodo = p.periodo;
-    horaInicio = p.horaInicio || null;
-    horaFim = p.horaFim || null;
-    corpo = periodo === 'hora' ? cortarPor(corpo, HORA_SOLTA) : cortarPor(corpo, FRASE_PERIODO);
+  /* Menções com @ no meio da linha: são a equipe, e quem escreve pode não estar nela. */
+  const mencoes = [];
+  corpo = corpo.replace(/@([0-9A-Za-zÀ-ÿ]+)/g, (tudo, nome) => { mencoes.push(nome); return ' '; });
+
+  const carro = carroNoTexto(corpo, ctx);
+  corpo = carro.corpo;
+
+  /* "Na sequência da entrega de BC" no fim da linha é ordem na rota. No começo, o que vem depois é o próprio serviço,
+     e a frase fica no texto para a pessoa arrumar na conferência. */
+  const obs = [];
+  let sequencia = '';
+  const seq = RE_SEQUENCIA.exec(alinhado(corpo));
+  if (seq && /[a-z]{3}/.test(alinhado(corpo.slice(0, seq.index)).replace(DIA_SEMANA_SOLTO, ' '))) {
+    const resto = corpo.slice(seq.index + seq[0].length - seq[1].length).replace(/[.;,\s]+$/, '').trim();
+    sequencia = resto || 'outro serviço';
+    obs.push(resto ? 'Na sequência de: ' + resto : 'Na sequência de outro serviço');
+    corpo = corpo.slice(0, seq.index);
+  }
+
+  let q = seq && !sequencia ? null : lerQuando(corpo);
+  if (q && q.quando === 'hora') {
+    /* "a 3 clientes" não é hora: fora do modelo, número solto só vale depois de "as". */
+    const n = alinhado(corpo);
+    const p = lerPeriodo(n);
+    if (!(p && p.periodo === 'hora') && !/(?:^|[^a-z])as\s+\d/.test(n)) q = Object.assign({}, q, { quando: q.turno, hora: null, horaFim: null });
+  }
+  if (q) {
+    if (q.ate) { corpo = cortarPrimeiro(corpo, RE_ATE); obs.push('Até ' + q.ate); }
+    if (q.quando === 'depois_das') corpo = cortarPrimeiro(corpo, RE_DEPOIS);
+    if (q.quando === 'hora') corpo = HORA_SOLTA.test(alinhado(corpo)) ? cortarPor(corpo, HORA_SOLTA).replace(/(^|\s)[àa]s(?=\s|$)/gi, ' ') : cortarPrimeiro(corpo, RE_AS);
+    if (q.quando === 'primeiro_horario') corpo = cortarPrimeiro(corpo, RE_PRIMEIRO);
+    if (q.quando === 'agora') corpo = cortarPrimeiro(corpo, FRASE_AGORA);
+    if (q.quando === 'manha' || q.quando === 'tarde' || q.quando === 'dia_todo' || q.turno) corpo = cortarPor(corpo, FRASE_PERIODO);
   }
 
   let clienteNome = '';
@@ -1111,12 +1556,19 @@ function lerTextoLivre(bloco, todas, cru, ctx) {
     corpo = corpo.slice(0, mCliente.index) + ' ' + corpo.slice(mCliente.index + mCliente[0].length);
   }
 
-  const tipoTexto = compactar(corpo).replace(/^[\s,;:\-]+|[\s,;:\-]+$/g, '');
-  const sel = escolherAssinatura(assinaturaLinha ? [assinaturaLinha] : bloco.preambulo.slice().reverse().map((l) => semNegrito(semMarcador(l))).filter(pareceAssinatura), ctx);
-  const pessoas = definirPessoas(sel, ctx);
+  /* O "é" de "amanhã é tarde" fica solto depois que a data e o turno saem. */
+  const tipoTexto = compactar(corpo).replace(/^[\s,;:\-]+|[\s,;:\-]+$/g, '').replace(/^[éeÉE]\s+(?=\S)/, '');
+  let pessoas;
+  if (mencoes.length) pessoas = definirEquipe('', mencoes, null, ctx);
+  else {
+    const sel = escolherAssinatura(assinaturaLinha ? [assinaturaLinha] : bloco.preambulo.slice().reverse().map((l) => semNegrito(semMarcador(l))).filter(pareceAssinatura), ctx);
+    pessoas = definirPessoas(sel, ctx);
+  }
   const item = montarItem({
-    data, periodo, horaInicio, horaFim, clienteNome, localTexto: '', veiculoTexto: '',
-    status: 'confirmado', obs: [], pessoas, avisos: [AVISO_LEITURA_LIVRE], suposicoes: [], confianca: 'baixa',
+    data, quando: q ? q.quando : null, turno: q ? q.turno : null, ate: q ? q.ate : null, sequencia,
+    periodo: 'dia', horaInicio: q ? q.hora : null, horaFim: q ? q.horaFim : null,
+    clienteNome, localTexto: '', veiculoTexto: carro.veiculoTexto, caronaTexto: carro.caronaTexto,
+    status: 'confirmado', obs, pessoas, avisos: [AVISO_LEITURA_LIVRE], suposicoes: [], confianca: 'baixa',
     mensagemOriginal: cru, tipoTexto, tipoExato: true
   }, ctx);
   return { itens: [item], presencas: [], avisos: [], statusSolto: null };
@@ -1129,21 +1581,35 @@ function lerTextoLivre(bloco, todas, cru, ctx) {
 /**
  * A gramática tolerante (DIRECAO-2 5.2 e DIRECAO-3 5): lê uma ou várias mensagens coladas e devolve os registros
  * entendidos, os check-ins de presença e os avisos, prontos para a tela de conferência. Nada é gravado aqui.
+ * Desde dezembro de 2026 entende as três variantes em uso no grupo (GRUPO-DEZ-2026, seções 2 e 3): a hora e o quando na
+ * linha da Data ou no Período (lerQuando), o valor do campo na linha de baixo, o Local em várias linhas (uma parada por
+ * linha), o veículo pelos apelidos da frota e "carona na 02", a Equipe pelo campo ("Felipe/Fran", "Clebi e Nena"), pelas
+ * menções com @ ("@Éder @ryan", "@eu" é quem postou) ou por uma lista de nomes solta, "Status: a realizar" escrito, e os
+ * marcadores "-", "*", "*-" e "•" misturados.
  * @param {string} texto o que foi colado
  * @param {{hoje:string, tipos?:object[], veiculos?:object[], usuarios?:object[], clientes?:object[], lugares?:object[],
- *   usuario?:{id:string, perfil:string}|null, criarServico?:boolean|number|string, horasDoPeriodo?:Function}} ctx
+ *   usuario?:{id:string, perfil:string}|null, criarServico?:boolean|number|string, horasDoPeriodo?:Function, agoraMin?:number}} ctx
  *   hoje é obrigatório (ISO local). usuarios deve trazer `apelidos` e `contaCompartilhada`, e incluir as contas
- *   compartilhadas para a ambiguidade de "Rafa" aparecer. usuario é quem está colando e criarServico o valor de
- *   dados.pode('criarServico'); com capacidade plena a assinatura casada vira criadoPor e responsáveis, senão vai para
- *   autorTexto e criadoPor é quem colou. horasDoPeriodo(iso, periodo, setorId) é regras.horasDoPeriodo; sem ela, as
- *   faixas padrão do seed. lugares é dados.LUGARES, opcional, para o check-in casar também pelo rótulo.
+ *   compartilhadas para a ambiguidade de "Rafa" aparecer. veiculos deve trazer `apelidos` (dados.veiculosAtivos() já
+ *   traz). usuario é quem está colando e criarServico o valor de dados.pode('criarServico'); com capacidade plena a
+ *   assinatura antiga casada vira criadoPor e responsáveis, senão vai para autorTexto e criadoPor é quem colou. Com o
+ *   campo Equipe ou menções, os casados são os responsáveis e criadoPor é quem postou (o remetente do cabeçalho
+ *   copiado, senão quem cola). horasDoPeriodo(iso, periodo, setorId) é regras.horasDoPeriodo; sem ela, as faixas padrão
+ *   do seed. agoraMin (util.agoraMin()) é o relógio de quem cola: dá a hora de um "agora" de hoje e deixa a caixa Em
+ *   andamento de um serviço que ainda não começou virar A realizar; sem ele o "agora" usa o relógio do aparelho e a
+ *   regra da caixa vale só para data futura. lugares é dados.LUGARES, opcional, para o check-in casar também pelo rótulo.
  * @returns {{registros:{campos:object, avisos:string[], clienteSugerido:{id:string, nome:string, endereco:object|null}|null,
  *   assinatura:string, autorId:string|null, confianca:'alta'|'media'|'baixa', ambiguos:{pedaco:string, candidatos:string[]}[],
- *   suposicoes:string[]}[], presencas:{userId:string|null, assinatura:string, lugar:string, lugarTexto:string, hora:string|null,
+ *   suposicoes:string[], equipeLidaDe:'equipe'|'mencoes'|'assinatura'|'', tipoParecido:{id:string, nome:string}|null,
+ *   sequencia:{texto:string}|null}[], presencas:{userId:string|null, assinatura:string, lugar:string, lugarTexto:string, hora:string|null,
  *   confianca:'alta'|'media', mensagemOriginal:string}[], avisos:string[], statusSolto:string|null}}
- *   campos é o candidato no formato de `agendamentos` (data, periodo, horaInicio, horaFim, horaAproximada, tipoId, tipoLivre,
- *   clienteNome, localTexto, veiculoId, veiculoTexto, responsaveis, responsavelTexto, criadoPor, autorTexto, status, obs,
- *   mensagemOriginal, origem), mais confianca; data fica null quando não veio, e o aviso pede para escrever.
+ *   campos é o candidato no formato de `agendamentos` (data, quando, periodo, horaInicio, horaFim, horaAproximada, tipoId,
+ *   tipoLivre, setorId, clienteNome, localTexto, paradas, veiculoId, veiculoTexto, carona, responsaveis, responsavelTexto,
+ *   criadoPor, autorTexto, cientes, depoisDeId, status, obs, mensagemOriginal, origem), mais confianca; data fica null
+ *   quando não veio, e o aviso pede para escrever. `paradas` são os locais além do principal; `carona` é `{veiculoId}` ou
+ *   null (e então `veiculoId` é null). `sequencia` vem quando a mensagem dizia "na sequência de ...": o texto fica nas
+ *   observações, `depoisDeId` nasce null e a conferência escolhe o serviço (regras.inserirNaSequencia), sem hora
+ *   inventada. `tipoParecido` é o tipo do cadastro que emprestou setor e duração a um tipo escrito em texto livre.
  *   confianca: 'alta' veio do modelo, 'media' de uma lista, 'baixa' de texto livre. ambiguos: pedaços da assinatura que
  *   casaram com mais de uma pessoa; nada deve ser gravado com ambiguidade aberta. avisos (do topo) são os blocos que não
  *   viraram registro; statusSolto é o status de um bloco só de caixas, para atualizar um registro existente.

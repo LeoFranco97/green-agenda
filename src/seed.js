@@ -40,10 +40,26 @@
    apelidos e conta compartilhada nos usuários, presenças por pessoa e dia,
    config.locais com a loja e o galpão (galpão sem endereço, de propósito).
    Clientes, telefones e endereços são fictícios e continuam fictícios.
-   Nome, endereço e telefone das capturas do grupo não se repetem aqui. */
+   Nome, endereço e telefone das capturas do grupo não se repetem aqui.
+   Rodada 7 (o grupo em dezembro de 2026, docs/redesign/GRUPO-DEZ-2026.md):
+   a frota fictícia deu lugar à frota real do grupo, nos mesmos ids (ve1
+   Bongô, ve2 Carro 02, ve3 Ônix, ve4 Strada) mais a 06 (ve5), todas sem
+   placa, porque placa não se inventa; Fran e Luan entraram ("Trabalho a
+   definir"), e Marilene, Cleibiane e Maria Eduarda ganharam o apelido que o
+   grupo usa (Nena, Clebi, Mari). Os registros foram refeitos para parecer
+   uma semana do grupo, sempre com cliente e endereço FICTÍCIOS: hoje com
+   13 serviços de cortinas, móveis, decoração e Natal nas sete formas de
+   quando, equipes em dupla, despacho da vendedora para Éder e Ryan, um
+   serviço com duas paradas, uma carona na 02, o Bongô com dois serviços em
+   sequência, cientes dados e por dar, e dois serviços da véspera que
+   ninguém fechou (para a faixa "Fechar o dia"); amanhã com 8, o resto da
+   semana com 18, e a semana passada concluída. Esquema 6 direto: `quando`,
+   `paradas`, `carona`, `cientes`, `depoisDeId` e `ordemRota` em cada
+   agendamento, `apelidos` em cada veículo. rodadaDezembro() entrega a
+   mesma frota e as mesmas pessoas para a migração 5 para 6. */
 
 import * as util from './util.js';
-import { mensagemDoServico } from './whatsapp.js';
+import { mensagemDoServico, textoDaData } from './whatsapp.js';
 
 /** Senha comum de todos os usuários do seed. O hash é calculado por quem grava (repo.iniciar). */
 export const SENHA_DEMO = 'demo123';
@@ -96,7 +112,8 @@ const USUARIOS = [
   ['u_rafaela', 'Rafaela Costa Dunker', 'Gerente Financeiro', 'supervisor', ['fin'], false, null],
   ['u_herti', 'Herti Carisa Mohler', 'Vendedor II', 'atendente', ['com', 'mov', 'dec'], true, null],
   ['u_eber', 'Eber Drumm Martins', 'Vendedor', 'atendente', ['com', 'mov', 'dec', 'cor'], true, null],
-  ['u_eder', 'Eder Antunes de Souza', 'Assistente de Vendas', 'atendente', ['com', 'mov', 'dec'], false, null],
+  /* Éder vai a campo (GRUPO-DEZ-2026 1.3): é ele e o Ryan que a vendedora e a conta de cortinas marcam com @. */
+  ['u_eder', 'Eder Antunes de Souza', 'Assistente de Vendas', 'atendente', ['com', 'mov', 'dec'], true, null],
   /* Samuel vai a campo (DIRECAO-3 1.2): "vamos no cliente fazer a troca do motor, eu e o Ryan". Cargo fica como está. */
   ['u_samuel', 'Samuel Pires Brum', 'Auxiliar de Vendas', 'atendente', ['com', 'mov', 'dec'], true, null],
   ['u_arisson', 'Arisson Felipe Oliveira Bahr', 'Auxiliar de Vendas', 'atendente', ['com', 'mov', 'dec'], false, null],
@@ -121,8 +138,16 @@ const USUARIOS = [
   /* Não constam da lista oficial de 25/09/2026: ficam cadastrados e inativos (não fazem login, não aparecem em lista
      nem no quadro) até o dono confirmar se saíram. Nenhum registro de hoje ou futuro é deles. */
   ['u_lidiane', 'Lidiane', 'Vendedora', 'atendente', ['com', 'mov', 'dec'], true, null],
-  ['u_robson', 'Robson', 'Auxiliar de Vendas', 'atendente', ['com', 'mov', 'dec'], false, null]
+  ['u_robson', 'Robson', 'Auxiliar de Vendas', 'atendente', ['com', 'mov', 'dec'], false, null],
+  /* Dezembro de 2026 (GRUPO-DEZ-2026 4.6): aparecem no grupo sem cadastro. Entram no fim da lista, para o telefone
+     fictício de quem já existia não mudar. */
+  ['u_fran', 'Fran', 'Trabalho a definir', 'campo', [], true, null],
+  ['u_luan', 'Luan', 'Trabalho a definir', 'campo', [], true, null]
 ];
+/** Quem entrou na rodada de dezembro de 2026: a migração 5 para 6 acrescenta só estes. */
+const PESSOAS_DEZEMBRO = ['u_fran', 'u_luan'];
+/** Apelidos que a rodada de dezembro de 2026 acrescentou a quem já existia (a migração 5 para 6 só soma, nunca troca). */
+const APELIDOS_DEZEMBRO = { u_marilene: ['Nena'], u_cleibiane: ['Clebi'], u_maria: ['Mari'] };
 /** Quem está cadastrado mas fora da lista oficial: nasce com ativo: false. */
 const INATIVOS = ['u_lidiane', 'u_robson'];
 /** Quem saiu do seed na rodada 6: a migração 4 para 5 desativa em vez de apagar (nenhum registro fica órfão). */
@@ -137,10 +162,10 @@ const APELIDOS = {
   u_daniela: ['Dani'],
   u_rafaela: ['Rafa'],
   u_eber: ['Éber'],
-  u_marilene: ['Marilene Cordeiro'],
-  u_cleibiane: ['Cleibe'],
+  u_marilene: ['Marilene Cordeiro', 'Nena'],
+  u_cleibiane: ['Cleibe', 'Clebi'],
   u_joaomarcelo: ['Marcelo', 'João Marcelo'],
-  u_maria: ['Maria']
+  u_maria: ['Maria', 'Mari']
 };
 
 /* Contas compartilhadas (DIRECAO-3 6.2): contas de setor que postam no grupo por mais de uma pessoa. Não são pessoa,
@@ -211,30 +236,44 @@ export function tipoLoja(criadoEm) {
   return docTipo(TIPOS.find((t) => t[0] === 't_loja'), criadoEm);
 }
 
+/* Dezembro de 2026: quem entrega com o Bongô é a dupla Éder e Ryan (GRUPO-DEZ-2026 1.3). As outras equipes do cadastro
+   não têm carro padrão, porque o grupo escolhe o carro serviço a serviço. */
 const EQUIPES = [
-  { id: 'e1', nome: 'Equipe Entrega 01', apelido: 'Entrega 01', membros: ['u_ryan', 'u_daniela'], setores: ['ent'], veiculoPadraoId: 've1', liderId: 'u_ryan' },
-  { id: 'e2', nome: 'Equipe Montagem', apelido: 'Montagem', membros: ['u_marilene', 'u_anavitoria'], setores: ['ent', 'mov'], veiculoPadraoId: 've2', liderId: 'u_marilene' },
-  { id: 'e3', nome: 'Equipe Jardim', apelido: 'Jardim', membros: ['u_aquirony', 'u_vilson'], setores: ['pai', 'flo'], veiculoPadraoId: 've3', liderId: 'u_aquirony' },
+  { id: 'e1', nome: 'Equipe Entrega 01', apelido: 'Entrega 01', membros: ['u_eder', 'u_ryan'], setores: ['ent', 'mov'], veiculoPadraoId: 've1', liderId: 'u_eder' },
+  { id: 'e2', nome: 'Equipe Montagem', apelido: 'Montagem', membros: ['u_marilene', 'u_anavitoria'], setores: ['ent', 'mov'], veiculoPadraoId: null, liderId: 'u_marilene' },
+  { id: 'e3', nome: 'Equipe Jardim', apelido: 'Jardim', membros: ['u_aquirony', 'u_vilson'], setores: ['pai', 'flo'], veiculoPadraoId: null, liderId: 'u_aquirony' },
   { id: 'e4', nome: 'Equipe Decoração', apelido: 'Decoração', membros: ['u_eber', 'u_herti'], setores: ['dec'], veiculoPadraoId: null, liderId: 'u_eber' }
 ];
 
+/* A frota real do grupo AGENDA GREEN em dezembro de 2026 (GRUPO-DEZ-2026 1.4): bongô, ônix, strada e os dois carros
+   chamados por número, 02 e 06. Os ids ve1 a ve4 são os mesmos da frota fictícia anterior (para nenhum registro ficar
+   sem carro em quem migra) e a 06 é o ve5. Placa vazia em todos, de propósito: placa não se inventa; o dono informa
+   quando quiser. Tipo e capacidade são suposição. `apelidos` são as formas que o grupo escreve e o leitor casa. */
 const VEICULOS = [
-  { id: 've1', nome: 'Fiorino Branca', apelido: 'Fiorino', inicial: 'F', placa: 'RXK-4D21', tipo: 'Furgão', capacidade: 'Sofá de 2 lugares, poltronas, caixas até 1,8 m', equipePadraoId: 'e1', indiceCor: 1 },
-  { id: 've2', nome: 'Caminhão Baú', apelido: 'Baú', inicial: 'B', placa: 'QJT-8B67', tipo: 'Caminhão 3/4', capacidade: 'Sofás grandes, guarda-roupas, mesas de 8 lugares', equipePadraoId: 'e2', indiceCor: 2 },
-  { id: 've3', nome: 'Saveiro Verde', apelido: 'Saveiro', inicial: 'S', placa: 'RLP-2C09', tipo: 'Utilitário', capacidade: 'Plantas, insumos, arranjos, ferramentas', equipePadraoId: 'e3', indiceCor: 3 },
-  /* A Strada aparece nas mensagens do grupo (DIRECAO-2 2.6). Inicial T porque F, B e S já são dos outros três.
-     Placa vazia de propósito: placa não se inventa; o dono informa quando quiser. Tipo e capacidade são suposição. */
-  { id: 've4', nome: 'Strada', apelido: 'Strada', inicial: 'T', placa: '', tipo: 'Picape', capacidade: 'Arranjos, caixas, ferramentas e material de decoração', equipePadraoId: null, indiceCor: 4 }
+  { id: 've1', nome: 'Bongô', apelido: 'Bongô', inicial: 'B', placa: '', tipo: 'Caminhão leve', capacidade: 'Móveis, trilhos, cortinas e entregas grandes', equipePadraoId: 'e1', indiceCor: 1, apelidos: ['bongo', 'bongô', 'o bongô'] },
+  { id: 've2', nome: 'Carro 02', apelido: '02', inicial: '2', placa: '', tipo: 'Carro', capacidade: '', equipePadraoId: null, indiceCor: 2, apelidos: ['02', 'a 02', 'carro 02', 'carro 2'] },
+  { id: 've3', nome: 'Ônix', apelido: 'Ônix', inicial: 'O', placa: '', tipo: 'Carro de passeio', capacidade: 'Pessoas, amostras e peças pequenas', equipePadraoId: null, indiceCor: 3, apelidos: ['onix', 'ônix', 'o ônix'] },
+  { id: 've4', nome: 'Strada', apelido: 'Strada', inicial: 'S', placa: '', tipo: 'Picape', capacidade: 'Arranjos, caixas, ferramentas e material de decoração', equipePadraoId: null, indiceCor: 4, apelidos: ['strada', 'a strada'] },
+  { id: 've5', nome: 'Carro 06', apelido: '06', inicial: '6', placa: '', tipo: 'Carro', capacidade: '', equipePadraoId: null, indiceCor: 5, apelidos: ['06', 'a 06', 'carro 06', 'carro 6'] }
 ];
 
+/* Os três carros fictícios dos seeds anteriores, pelo id: a migração 5 para 6 (dados.MIGRACOES) só renomeia o carro
+   que ainda tem exatamente este nome e este apelido, e só apaga a placa quando ela é esta, a fictícia. */
+const FROTA_ANTIGA = {
+  ve1: { nome: 'Fiorino Branca', apelido: 'Fiorino', placa: 'RXK-4D21' },
+  ve2: { nome: 'Caminhão Baú', apelido: 'Baú', placa: 'QJT-8B67' },
+  ve3: { nome: 'Saveiro Verde', apelido: 'Saveiro', placa: 'RLP-2C09' }
+};
+
 const camposVeiculo = () => ({ ativo: true, obs: '', horario: null, limiteDia: null });
+const docVeiculo = (v, criadoEm) => Object.assign({}, v, { apelidos: v.apelidos.slice() }, camposVeiculo(), { criadoEm, alteradoEm: criadoEm, versao: 1 });
 
 /**
  * A Strada completa, com os carimbos. Usada pelo seed e pela migração 2 para 3 (dados.MIGRACOES).
  * @param {number} criadoEm @returns {object}
  */
 export function veiculoStrada(criadoEm) {
-  return Object.assign({}, VEICULOS.find((v) => v.id === 've4'), camposVeiculo(), { criadoEm, alteradoEm: criadoEm, versao: 1 });
+  return docVeiculo(VEICULOS.find((v) => v.id === 've4'), criadoEm);
 }
 
 /** Campos que todo agendamento ganhou no esquema 3 (DIRECAO-2 2.2). O mesmo objeto de dados.AGENDAMENTO_V3_PADRAO, repetido aqui pelo ciclo de módulos. */
@@ -322,6 +361,26 @@ export function equipeOficial(hoje, criadoEm) {
 }
 
 /**
+ * O que a rodada de dezembro de 2026 trouxe para o cadastro, para a migração 5 para 6 (dados.MIGRACOES) aplicar em
+ * quem já tinha dados: a frota real (os cinco documentos de veículo, com `apelidos`), o retrato dos três carros
+ * fictícios que ela substitui no mesmo id, as duas pessoas novas (Fran e Luan) e os apelidos a somar.
+ * @param {string} hoje ISO @param {number} criadoEm
+ * @returns {{veiculos:object[], frotaAntiga:Object<string,{nome:string, apelido:string, placa:string}>, pessoas:object[], apelidos:Object<string,string[]>}}
+ */
+export function rodadaDezembro(hoje, criadoEm) {
+  const frotaAntiga = {};
+  for (const id of Object.keys(FROTA_ANTIGA)) frotaAntiga[id] = Object.assign({}, FROTA_ANTIGA[id]);
+  const apelidos = {};
+  for (const id of Object.keys(APELIDOS_DEZEMBRO)) apelidos[id] = APELIDOS_DEZEMBRO[id].slice();
+  return {
+    veiculos: VEICULOS.map((v) => docVeiculo(v, criadoEm)),
+    frotaAntiga,
+    pessoas: usuariosDoSeed(hoje, criadoEm).filter((u) => PESSOAS_DEZEMBRO.includes(u.id)),
+    apelidos
+  };
+}
+
+/**
  * Gera todas as coleções do seed.
  * @param {string} hoje ISO da data de geração
  * @param {number} agoraMin minutos desde a meia-noite na geração (define o serviço a1 em andamento)
@@ -354,27 +413,35 @@ export function gerarSeed(hoje, agoraMin) {
 
   /* ---- Equipes, veículos, indisponibilidades ---- */
   const equipes = EQUIPES.map((e) => Object.assign({}, e, { ativa: true, obs: '', limiteDia: null }, base(min(60 * 24 * 120))));
-  const veiculos = VEICULOS.map((v) => Object.assign({}, v, camposVeiculo(), base(min(60 * 24 * 120))));
+  const veiculos = VEICULOS.map((v) => docVeiculo(v, min(60 * 24 * 120)));
   const indisponibilidades = [
     Object.assign({ id: 'i1', veiculoId: 've2', de: H(4) + 'T00:00', ate: H(4) + 'T23:59', motivo: 'revisao', detalhe: 'Revisão programada, oficina em Itapema', criadoPor: 'u_ariane' }, base(min(60 * 24 * 3))),
     Object.assign({ id: 'i2', veiculoId: 've3', de: H(8) + 'T00:00', ate: H(8) + 'T23:59', motivo: 'oficina', detalhe: 'Troca de embreagem', criadoPor: 'u_monica' }, base(min(60 * 24 * 1)))
   ];
 
-  /* ---- Agendamentos ---- */
-  const inicioA1 = util.clamp(util.arredondarMin(agoraMin, 30, 'perto') - 60, 480, 1020);
-  const fimA1 = inicioA1 + 90;
-  let inicioA17 = fimA1 > 630 ? util.arredondarMin(fimA1, 30, 'cima') : 630;
-  /* Rodada 5: a17 e a2 dividem a Saveiro. Quando o a17 calculado cruzaria o a2 (14:00 às 16:00), ele vai para as
-     16:00, e o dia continua sem conflito falso também quando o seed nasce à tarde. */
-  if (inicioA17 < 960 && inicioA17 + 90 > 840) inicioA17 = 960;
-  /* a3 usa os mesmos recursos de a1 (Ryan e Fiorino). Se a1 terminar depois de
-     16:00 (fim mais a folga de deslocamento de 30 min passa das 16:30), a3
-     fica para o próximo dia aberto no mesmo horário, porque em H não cabe:
-     fim de a1 arredondado para cima em 30 min mais a folga já passa das
-     17:30, fim do turno do Ryan e limite de entrega da obs. Garante dia
-     inicial sem conflito nem aviso de folga (ESPECIFICACAO.md, 10.5). */
-  const FOLGA_DESLOCAMENTO_MIN = 30;
-  const a3EmH = fimA1 + FOLGA_DESLOCAMENTO_MIN <= 990;
+  /* ---- Agendamentos (rodada 7: uma semana do grupo AGENDA GREEN em dezembro de 2026, GRUPO-DEZ-2026 seções 3 e 5) ----
+     Um despacho de loja (cliente e tipo cadastrados) e um registro do grupo (texto livre) são o mesmo documento
+     (DIRECAO-2 2.1). Cada spec diz o `quando` (uma das sete formas) e, quando é hora marcada ou "depois das", a `hora`;
+     as horas saem das faixas do dia, como em regras.horasDoQuando, que este arquivo não pode importar sem fechar um
+     ciclo de módulos. Todo cliente, prédio e endereço abaixo é inventado. */
+  const MS_MIN = 60000;
+  const DURACAO_PADRAO_MIN = 90;
+  const PERIODO_DO_QUANDO = { agora: 'hora', primeiro_horario: 'manha', manha: 'manha', tarde: 'tarde', dia_todo: 'dia', hora: 'hora', depois_das: 'hora' };
+  const QUANDO_APROXIMADO = { agora: false, primeiro_horario: true, manha: true, tarde: true, dia_todo: true, hora: false, depois_das: true };
+  const ROTULO_MOTIVO = {
+    cliente_ausente: 'Cliente ausente', endereco_errado: 'Endereço errado', produto_defeito: 'Produto com defeito ou não coube',
+    sem_acesso: 'Sem acesso', cliente_desistiu: 'Cliente desistiu', venda_cancelada: 'Venda cancelada',
+    cliente_pediu: 'Cliente pediu', produto_nao_chegou: 'Produto não chegou', chuva: 'Chuva'
+  };
+
+  const duracaoDoSpec = (spec) => spec.dur || (tipoPorId(spec.tipoId) || {}).duracaoPadraoMin || DURACAO_PADRAO_MIN;
+  const horasDoQuandoSeed = (iso, spec) => {
+    const quando = spec.quando || 'hora';
+    const fimDe = (ini) => util.minParaHora(Math.min(util.horaParaMin(ini) + duracaoDoSpec(spec), 23 * 60 + 59));
+    if (quando === 'manha' || quando === 'tarde' || quando === 'dia_todo') return horasPeriodoSeed(iso, PERIODO_DO_QUANDO[quando]);
+    if (quando === 'primeiro_horario') { const ini = horasPeriodoSeed(iso, 'manha').horaInicio; return { horaInicio: ini, horaFim: fimDe(ini) }; }
+    return { horaInicio: spec.hora, horaFim: spec.horaFim || fimDe(spec.hora) };
+  };
 
   const checklistDe = (agId, tipoId) => ((tipoPorId(tipoId) || {}).checklist || []).map((texto, i) => ({
     id: 'k_' + agId + '_' + (i + 1), texto, feito: false, por: null, quando: null, obs: ''
@@ -382,26 +449,27 @@ export function gerarSeed(hoje, agoraMin) {
   const marcarFeitos = (checklist, ate, por, quandoDe) => checklist.forEach((item, i) => {
     if (i < ate) { item.feito = true; item.por = por; item.quando = quandoDe(i); }
   });
+  const naoDepoisDeAgora = (ts) => Math.min(ts, agoraMs - MS_MIN);
   const criadoEmPadrao = (data) => {
     const ref = data < hoje ? data : hoje;
     const dias = 1 + Math.floor(rnd() * 5);
     return util.msDe(ref, '09:00') - dias * DIA_MS + Math.floor(rnd() * 480) * 60000;
   };
 
-  /* Um despacho de loja (cliente e tipo cadastrados, hora exata) e um registro do grupo (período, texto livre, sem
-     cliente) são o mesmo documento (DIRECAO-2 2.1). O spec traz `periodo` quando não é hora exata; as horas então
-     saem das faixas do dia e `horaAproximada` fica verdadeiro. */
   const ag = (spec) => {
     const cliente = spec.clienteId ? clientePorId(spec.clienteId) : null;
     const endereco = spec.endereco !== undefined ? spec.endereco : (cliente ? Object.assign({}, cliente.enderecos[0]) : null);
     const criadoEm = spec.criadoEm != null ? spec.criadoEm : criadoEmPadrao(spec.data);
-    const periodo = spec.periodo || 'hora';
-    const horas = periodo === 'hora' ? { horaInicio: spec.horaInicio, horaFim: spec.horaFim } : horasPeriodoSeed(spec.data, periodo);
+    const quando = spec.quando || 'hora';
+    const horas = horasDoQuandoSeed(spec.data, spec);
+    /* Ciente (4.4): quem foi marcado e já tocou em "Ciente", alguns minutos depois de o serviço ser postado. */
+    const cientes = (spec.cientes || []).map((usuarioId, i) => ({ usuarioId, quando: Math.max(criadoEm, naoDepoisDeAgora(criadoEm + (7 + i * 16) * MS_MIN)) }));
     const doc = Object.assign({
       id: spec.id, tipoId: spec.tipoId || null, setorId: spec.setorId || null, data: spec.data,
       horaInicio: horas.horaInicio, horaFim: horas.horaFim, clienteId: spec.clienteId || null,
       endereco, enderecoAConfirmar: false,
-      responsaveis: spec.responsaveis.slice(), equipeId: spec.equipeId || null, veiculoId: spec.veiculoId || null,
+      /* Carona (1.5) usa o carro sem reservar: o carro vai em `carona`, nunca em `veiculoId`. */
+      responsaveis: spec.responsaveis.slice(), equipeId: spec.equipeId || null, veiculoId: spec.carona ? null : (spec.veiculoId || null),
       semCarroConfirmado: false, obs: spec.obs || '', status: spec.status,
       justificativaConflito: null, liberacao: spec.liberacao || null,
       motivoCancelamento: spec.motivoCancelamento || null, motivoNaoRealizado: spec.motivoNaoRealizado || null,
@@ -409,67 +477,65 @@ export function gerarSeed(hoje, agoraMin) {
       checklist: checklistDe(spec.id, spec.tipoId),
       obsConclusao: spec.obsConclusao || null, pendenciasConclusao: null,
       clienteAprovou: spec.clienteAprovou != null ? spec.clienteAprovou : null,
-      assinaturaId: null, concluidoEm: spec.concluidoEm || null, ordemRota: null,
+      assinaturaId: null, concluidoEm: spec.concluidoEm || null, ordemRota: spec.ordemRota || null,
       origemId: null, sucessorId: null, criadoPor: spec.criadoPor,
-      notaInterna: '', mensagensEnviadas: [], origem: spec.origem || 'loja'
+      notaInterna: '', mensagensEnviadas: [], origem: spec.origem || 'app'
     }, CAMPOS_V3, {
-      periodo, horaAproximada: periodo !== 'hora',
+      periodo: PERIODO_DO_QUANDO[quando], horaAproximada: QUANDO_APROXIMADO[quando],
       tipoLivre: spec.tipoLivre || '', clienteNome: spec.clienteNome || '', localTexto: spec.localTexto || '',
       veiculoTexto: spec.veiculoTexto || '', autorTexto: spec.autorTexto || '',
       /* v4 (DIRECAO-3 4.2): quem vai e não está no cadastro. */
-      responsavelTexto: spec.responsavelTexto || ''
+      responsavelTexto: spec.responsavelTexto || '',
+      /* v6 (GRUPO-DEZ-2026, seção 5). */
+      quando, paradas: (spec.paradas || []).map((p) => ({ clienteNome: p.clienteNome || '', localTexto: p.localTexto || '' })),
+      carona: spec.carona ? { veiculoId: spec.carona } : null, cientes, depoisDeId: spec.depoisDeId || null
     }, base(criadoEm));
     if (spec.alteradoEm) doc.alteradoEm = spec.alteradoEm;
     if (spec.aoMontar) spec.aoMontar(doc);
     return doc;
   };
 
-  /* O texto que teria sido colado do grupo, no formato da seção 5 da DIRECAO-2, para os registros de origem whatsapp. */
-  const mensagemDoGrupo = (doc, assinatura) => mensagemDoServico(doc, {
+  /* O texto que teria sido colado do grupo, na variante mais completa (GRUPO-DEZ-2026, seção 2), para os registros de origem whatsapp. */
+  const nomeCurtoDe = (id) => util.nomeCurto((usuarios.find((u) => u.id === id) || { nome: id }).nome);
+  const mensagemDoGrupo = (doc) => mensagemDoServico(doc, {
     nomeServico: (tipoPorId(doc.tipoId) || {}).nome || doc.tipoLivre,
     nomeCliente: doc.clienteNome,
-    nomeCarro: doc.veiculoId ? (veiculos.find((v) => v.id === doc.veiculoId) || {}).apelido : doc.veiculoTexto,
     local: doc.localTexto,
-    assinatura
+    equipe: doc.responsaveis.map(nomeCurtoDe),
+    veiculos
   });
 
   const dH = dataAberta(H(0), hoje);
-  const dH1 = dataAberta(H(1), hoje);
-  const dH2 = dataAberta(H(2), hoje);
-  const dH3 = dataAberta(H(3), hoje);
-  const dH5 = dataAberta(H(5), hoje);
   const dHm1 = dataAberta(H(-1), hoje);
-  const dHm2 = dataAberta(H(-2), hoje);
-  const dHm3 = dataAberta(H(-3), hoje);
+  /* Quando hoje é dia fechado (domingo, feriado), o "dia cheio" cai no próximo dia aberto e nada começou ainda. */
+  const hojeAberto = dH === hoje;
 
-  /* ================= Rodada 5: o dia cheio ================= */
+  /* Os serviços são postados na véspera, no fim da tarde ou à noite (17:09, 18:03, 18:29, 20:09, 21:50), ou na própria
+     manhã (GRUPO-DEZ-2026 1.6). */
+  const naVespera = (hora) => naoDepoisDeAgora(util.msDe(util.addDias(dH, -1), hora));
+  const hojeAs = (hora) => naoDepoisDeAgora(util.msDe(hoje, hora));
 
-  const hojeAs = (hora) => Math.min(util.msDe(dH, hora), agoraMs - 60000);
-  const MS_MIN = 60000;
-  const ROTULO_MOTIVO = {
-    cliente_ausente: 'Cliente ausente', endereco_errado: 'Endereço errado', produto_defeito: 'Produto com defeito ou não coube',
-    sem_acesso: 'Sem acesso', cliente_desistiu: 'Cliente desistiu', venda_cancelada: 'Venda cancelada',
-    cliente_pediu: 'Cliente pediu', produto_nao_chegou: 'Produto não chegou', chuva: 'Chuva'
-  };
-
-  /* Status de um registro de hoje com hora fixa, pela hora da geração: terminou, está concluído; cobre agora, está em
-     andamento; ainda não chegou, segue confirmado. `final` 'nao_realizado' vale a partir de 25 min depois do início
-     (antes disso o registro ainda espera, e fica atrasado no meio do caminho). */
+  /* Status de um registro de hoje pela hora da geração: ainda não chegou, segue a realizar (confirmado); cobre agora,
+     está em andamento; terminou, está concluído, ou continua em andamento quando `final` é 'aberto' (ninguém fechou o
+     status, que é o que o grupo faz, 1.7) e é isso que alimenta a faixa "Fechar o dia". `final` 'nao_realizado' vale a
+     partir de 25 min depois do início. */
   const estadoHoje = (horaInicio, horaFim, final) => {
+    if (!hojeAberto) return 'confirmado';
     const ini = util.horaParaMin(horaInicio);
     const fim = util.horaParaMin(horaFim);
     if (final === 'nao_realizado') return agoraMin >= ini + 25 ? 'nao_realizado' : 'confirmado';
-    if (agoraMin >= fim) return 'concluido';
+    if (agoraMin >= fim) return final === 'aberto' ? 'em_andamento' : 'concluido';
     if (agoraMin >= ini) return 'em_andamento';
     return 'confirmado';
   };
-  const naoDepoisDeAgora = (ts) => Math.min(ts, agoraMs - MS_MIN);
 
-  /** Registro de hoje com hora fixa: status, carimbos, checklist e motivo saem de estadoHoje. */
+  /** Registro de hoje: status, carimbos, checklist e motivo saem de estadoHoje. `comecaAs` é a hora em que o serviço começa de fato quando ele vem na sequência de outro. */
   const agHoje = (spec) => {
-    const status = estadoHoje(spec.horaInicio, spec.horaFim, spec.final);
-    const iniMs = util.msDe(dH, spec.horaInicio);
-    const fimMs = util.msDe(dH, spec.horaFim);
+    const horas = horasDoQuandoSeed(dH, spec);
+    const inicio = spec.comecaAs || horas.horaInicio;
+    const status = estadoHoje(inicio, horas.horaFim, spec.final);
+    const iniMs = util.msDe(dH, inicio);
+    const fimMs = util.msDe(dH, horas.horaFim);
     const lider = spec.responsaveis[0] || spec.criadoPor;
     const extras = { data: dH, status };
     if (status === 'concluido') {
@@ -493,265 +559,180 @@ export function gerarSeed(hoje, agoraMin) {
     }));
   };
 
-  /** Registro da semana passada: concluído com checklist inteiro feito, ou não realizado quando vem `motivo`. */
+  /** Registro de dia passado: concluído com checklist inteiro feito e todo mundo ciente, ou não realizado quando vem `motivo`. */
   const agPassado = (spec) => {
-    const iniMs = util.msDe(spec.data, spec.horaInicio);
-    const fimMs = util.msDe(spec.data, spec.horaFim);
+    const horas = horasDoQuandoSeed(spec.data, spec);
+    const iniMs = util.msDe(spec.data, horas.horaInicio);
+    const fimMs = util.msDe(spec.data, horas.horaFim);
     const lider = spec.responsaveis[0] || spec.criadoPor;
+    const cientes = spec.responsaveis.filter((id) => id !== spec.criadoPor);
+    const criadoEm = spec.criadoEm != null ? spec.criadoEm : util.msDe(util.addDias(spec.data, -1), '18:00') + Math.floor(rnd() * 200) * MS_MIN;
     if (spec.motivo) {
       const quando = iniMs + 30 * MS_MIN;
-      return ag(Object.assign({}, spec, { status: 'nao_realizado', alteradoEm: quando, motivoNaoRealizado: Object.assign({}, spec.motivo, { por: lider, quando }) }));
+      return ag(Object.assign({ cientes, criadoEm }, spec, { status: 'nao_realizado', alteradoEm: quando, motivoNaoRealizado: Object.assign({}, spec.motivo, { por: lider, quando }) }));
     }
     const concluidoEm = fimMs - 10 * MS_MIN;
-    return ag(Object.assign({}, spec, {
+    return ag(Object.assign({ cientes, criadoEm }, spec, {
       status: 'concluido', concluidoEm, alteradoEm: concluidoEm,
       clienteAprovou: spec.clienteAprovou !== undefined ? spec.clienteAprovou : (spec.clienteId ? true : null),
       aoMontar: (doc) => marcarFeitos(doc.checklist, doc.checklist.length, lider, (i) => iniMs + (5 + i * 10) * MS_MIN)
     }));
   };
 
-
-  /* ---- Dias da rodada 5 (dia cheio). Escolhidos pelo dia da semana, para o seed valer em qualquer data de geração:
-     cinco dias úteis à frente (sem sábado e sem H+4, que tem o Baú em revisão e a Daniela de folga), o sábado mais
-     próximo, H+4 só quando é dia útil, e cinco dias úteis para trás. ---- */
+  /* ---- Os dias. Escolhidos pelo dia da semana, para o seed valer em qualquer data de geração: cinco dias úteis à
+     frente (sem sábado e sem H+4, que tem a 02 em revisão e a Daniela de folga), o sábado mais próximo, e cinco dias
+     úteis para trás. D1 é amanhã, ou o primeiro dia útil depois de hoje. ---- */
   const ehSabado = (iso) => util.diaSemana(iso) === 6;
   const diaUtil = (iso) => !diaFechadoSeed(iso) && !ehSabado(iso);
   const diasUteisFuturos = [];
-  for (let n = 1; n <= 14 && diasUteisFuturos.length < 5; n++) if (diaUtil(H(n)) && H(n) !== H(4)) diasUteisFuturos.push(H(n));
+  for (let n = 1; n <= 14 && diasUteisFuturos.length < 5; n++) if (diaUtil(H(n)) && H(n) !== H(4) && H(n) > dH) diasUteisFuturos.push(H(n));
   const [D1, D2, D3, D4, D5] = diasUteisFuturos;
   let sabadoProximo = null;
-  for (let n = 1; n <= 7 && !sabadoProximo; n++) if (ehSabado(H(n)) && !ehFeriado(H(n))) sabadoProximo = H(n);
-  const D4x = diaUtil(H(4)) ? H(4) : null;
+  for (let n = 1; n <= 7 && !sabadoProximo; n++) if (ehSabado(H(n)) && !ehFeriado(H(n)) && H(n) > dH) sabadoProximo = H(n);
   const diasUteisPassados = [];
   for (let n = 1; n <= 14 && diasUteisPassados.length < 5; n++) if (diaUtil(H(-n))) diasUteisPassados.push(H(-n));
   const [P1, P2, P3, P4, P5] = diasUteisPassados;
 
+  const EDER_RYAN = ['u_eder', 'u_ryan'];
+  const MARI_ANA = ['u_maria', 'u_anavitoria'];
+  const CLEBI_NENA = ['u_cleibiane', 'u_marilene'];
+  const FELIPE_FRAN = ['u_arisson', 'u_fran'];
+  const JARDIM = ['u_aquirony', 'u_vilson'];
+
+  /* "Agora" (1.6): a decoração postada de manhã com "agora". Dentro do expediente o registro nasce 20 min antes da
+     geração, em andamento; fora dele, vira um registro comum da manhã. */
+  const agoraNoExpediente = hojeAberto && agoraMin >= 8 * 60 + 20 && agoraMin <= 18 * 60;
+  const horaDoAgora = util.minParaHora(util.arredondarMin(agoraMin, 5, 'perto') - 20);
+
+  /* ================= Hoje: 13 serviços, como uma terça do grupo ================= */
   const agendamentos = [
-    ag({
-      id: 'a1', data: dH, horaInicio: util.minParaHora(inicioA1), horaFim: util.minParaHora(fimA1), tipoId: 't_entrega', setorId: 'ent',
-      clienteId: 'c6', responsaveis: ['u_ryan', 'u_daniela'], equipeId: 'e1', veiculoId: 've1', status: 'em_andamento', criadoPor: 'u_eber',
-      obs: 'Poltrona Berger caramelo, pedido 2314. Prédio exige agendamento do elevador de serviço.',
-      criadoEm: min(2900), alteradoEm: util.msDe(dH, util.minParaHora(inicioA1)),
-      aoMontar: (doc) => marcarFeitos(doc.checklist, 3, 'u_ryan', (i) => min([40, 30, 25][i]))
-    }),
-    ag({
-      id: 'a17', data: dH, horaInicio: util.minParaHora(inicioA17), horaFim: util.minParaHora(inicioA17 + 90), tipoId: 't_manutencao_jardim', setorId: 'pai',
-      clienteId: 'c11', responsaveis: ['u_aquirony', 'u_vilson'], equipeId: 'e3', veiculoId: 've3', status: 'confirmado', criadoPor: 'u_ariane',
-      obs: 'Poda das jardineiras da fachada e troca de forração.'
-    }),
-    /* a16 e a2 (rodada 5): o status sai da hora da geração (agHoje), para o seed nascer coerente também à tarde e à
-       noite: antes das 13:30 e das 14:00 são confirmados como sempre foram; depois, em andamento ou concluídos.
-       O criador do a16 passou de Herti para Eder, para o Herti poder ficar "sem aviso" no quadro (quem cria registro
-       conta como quem avisou, regras.pessoasSemAviso). Eder é Assistente de Vendas e não vai a campo. */
+    /* A conta de cortinas despacha para o Éder e o Ryan (variante 1 da seção 2): hora na linha da Data, três lugares
+       no mesmo serviço (o principal e duas paradas), Bongô. Os dois já deram ciente. */
     agHoje({
-      id: 'a16', horaInicio: '13:30', horaFim: '15:00', tipoId: 't_montagem', setorId: 'mov',
-      clienteId: 'c8', responsaveis: ['u_marilene', 'u_anavitoria'], equipeId: 'e2', veiculoId: 've2', criadoPor: 'u_eder',
-      obs: 'Montagem de rack e painel na sala da cobertura.', obsConclusao: 'Rack e painel fixados e nivelados. Cliente conferiu.'
+      id: 'a1', quando: 'hora', hora: '08:30', dur: 90, tipoLivre: 'Instalação de trilhos', setorId: 'cor',
+      clienteNome: 'Larissa Pacheco', localTexto: 'Ed. Mirante do Atlântico (Meia Praia)',
+      paradas: [{ localTexto: 'Ed. Solar das Gaivotas (Meia Praia)' }, { clienteNome: 'Otávio Brandt', localTexto: 'Ed. Costa Esmeralda (Centro)' }],
+      veiculoId: 've1', responsaveis: EDER_RYAN, equipeId: 'e1', criadoPor: 'u_eber', cientes: EDER_RYAN, ordemRota: 1,
+      obs: 'Levar a escada alta e os trilhos de 3 m. O terceiro prédio é só conferir a medida da sala.', criadoEm: naVespera('18:03')
+    }),
+    /* O segundo serviço do Bongô vem "na sequência" do primeiro: sem hora, só a ordem (seção 3). O Ryan ainda não deu ciente. */
+    agHoje({
+      id: 'a2', quando: 'manha', comecaAs: '10:00', tipoLivre: 'Entrega de banquetas', setorId: 'mov',
+      clienteNome: 'Bruna Scheffer', localTexto: 'Rua 254, 310, Meia Praia',
+      veiculoId: 've1', responsaveis: EDER_RYAN, equipeId: 'e1', criadoPor: 'u_herti', cientes: ['u_eder'], depoisDeId: 'a1', ordemRota: 2,
+      obs: 'Na sequência da instalação de trilhos. Quatro banquetas altas, deixar na varanda gourmet.', criadoEm: naVespera('18:29')
+    }),
+    /* O despacho da vendedora de móveis para o Éder e o Ryan (variante 2): "após 17:30hs". Ninguém deu ciente ainda. */
+    agHoje({
+      id: 'a3', quando: 'depois_das', hora: '17:30', dur: 90, tipoLivre: 'Finalização, móveis e persianas', setorId: 'mov',
+      clienteNome: 'Construtora Horizonte Sul - Renata', localTexto: 'Ed. Torre Marfim - Balneário Camboriú',
+      veiculoId: 've1', responsaveis: EDER_RYAN, equipeId: 'e1', criadoPor: 'u_herti', cientes: [], ordemRota: 3, origem: 'whatsapp',
+      obs: 'O apartamento decorado só libera depois do expediente da obra.', criadoEm: naVespera('20:09'),
+      aoMontar: (doc) => { doc.mensagemOriginal = mensagemDoGrupo(Object.assign({}, doc, { status: 'confirmado' })); }
+    }),
+    /* O consultor e a Fran (variante 3), postado com "agora" e de carona na 02, que está no Natal o dia todo. */
+    agoraNoExpediente
+      ? ag({
+        id: 'a4', data: dH, quando: 'agora', hora: horaDoAgora, dur: 90, tipoLivre: 'Decoração', setorId: 'dec',
+        clienteNome: 'Marina Dalcin', localTexto: 'Rua 263, 120, Meia Praia', carona: 've2',
+        responsaveis: FELIPE_FRAN, criadoPor: 'u_arisson', cientes: ['u_fran'], status: 'em_andamento',
+        obs: 'Levar as almofadas e o quadro da sala.',
+        criadoEm: util.msDe(dH, horaDoAgora), alteradoEm: naoDepoisDeAgora(util.msDe(dH, horaDoAgora) + 3 * MS_MIN)
+      })
+      : agHoje({
+        id: 'a4', quando: 'manha', tipoLivre: 'Decoração', setorId: 'dec',
+        clienteNome: 'Marina Dalcin', localTexto: 'Rua 263, 120, Meia Praia', carona: 've2',
+        responsaveis: FELIPE_FRAN, criadoPor: 'u_arisson', cientes: ['u_fran'],
+        obs: 'Levar as almofadas e o quadro da sala.', criadoEm: naVespera('18:40')
+      }),
+    /* Clebi e Nena com a 02 o dia todo. Ninguém fecha o status no fim do dia (1.7). */
+    agHoje({
+      id: 'a5', quando: 'dia_todo', final: 'aberto', tipoLivre: 'Natal e medidas', setorId: 'dec',
+      clienteNome: 'Pousada Recanto das Ondas', localTexto: 'Perequê, Porto Belo',
+      veiculoId: 've2', responsaveis: CLEBI_NENA, criadoPor: 'u_cleibiane', cientes: ['u_marilene'],
+      obs: 'Montar a árvore da recepção e tirar as medidas das guirlandas da fachada.', criadoEm: naVespera('17:09')
     }),
     agHoje({
-      id: 'a2', horaInicio: '14:00', horaFim: '16:00', tipoId: 't_medicao', setorId: 'cor',
-      clienteId: 'c3', responsaveis: ['u_eber'], equipeId: null, veiculoId: 've3', criadoPor: 'u_eber',
-      obs: 'Medição final para cortinas motorizadas da sala e blackout dos quartos.', obsConclusao: 'Medidas fechadas, sala 4,80 m e dois quartos. Ficha atualizada.'
+      id: 'a6', quando: 'tarde', tipoLivre: 'Instalação de persiana', setorId: 'cor',
+      clienteNome: 'Juliano Reis', localTexto: 'Ed. Porto Sereno (Centro), Porto Belo',
+      veiculoId: 've4', responsaveis: MARI_ANA, criadoPor: 'u_eber', cientes: ['u_maria'],
+      obs: 'Duas persianas rolô na sala e uma no escritório.', criadoEm: naVespera('21:50')
     }),
-    ag({
-      id: 'a3', data: a3EmH ? dH : dH1, horaInicio: '16:30', horaFim: '17:30', tipoId: 't_entrega_flores', setorId: 'flo',
-      clienteId: 'c4', responsaveis: ['u_ryan'], equipeId: 'e1', veiculoId: 've1', status: 'confirmado', criadoPor: 'u_luciana',
-      obs: 'Dois arranjos grandes de lírios. Entregar até 17h30.'
+    /* "Primeiro horário" é o início do expediente. A Mari postou e vai; a Ana Vitória deu ciente. */
+    agHoje({
+      id: 'a7', quando: 'primeiro_horario', dur: 90, tipoLivre: 'Passar cortinas', setorId: 'cor',
+      clienteNome: 'Vera Lúcia Hoffmann', localTexto: 'Ed. Farol da Barra, Barra Sul, Balneário Camboriú',
+      veiculoId: 've3', responsaveis: MARI_ANA, criadoPor: 'u_maria', cientes: ['u_anavitoria'],
+      obs: 'Cortinas de linho da sala. Levar o vaporizador.', criadoEm: naVespera('17:40')
     }),
-    ag({
-      id: 'a13', data: dH1, horaInicio: '08:00', horaFim: '12:00', tipoId: 't_plantio', setorId: 'pai',
-      clienteId: 'c5', responsaveis: ['u_aquirony', 'u_vilson'], equipeId: 'e3', veiculoId: 've3', status: 'confirmado', criadoPor: 'u_ariane',
-      obs: 'Jardineiras da recepção e vasos internos do escritório. Levar terra adubada e casca de pinus.'
+    agHoje({
+      id: 'a8', quando: 'manha', tipoLivre: 'Entrega de pinheiro de Natal', setorId: 'dec',
+      clienteNome: 'Condomínio Brisas do Mar', localTexto: 'Morretes, Itapema',
+      veiculoId: 've5', responsaveis: ['u_daniela', 'u_joaovitor'], criadoPor: 'u_daniela', cientes: [],
+      obs: 'Pinheiro de 2,40 m para o hall. A portaria já está avisada.', criadoEm: naVespera('18:12')
     }),
-    ag({
-      id: 'a4', data: dH1, horaInicio: '09:00', horaFim: '12:00', tipoId: 't_visita', setorId: 'mov',
-      clienteId: 'c2', responsaveis: ['u_herti', 'u_eder'], equipeId: null, veiculoId: 've3', status: 'aguardando_conf', criadoPor: 'u_herti',
-      obs: 'Medir sala para sofá retrátil sob medida de 3,20 m.', criadoEm: min(2500),
-      liberacao: { estado: 'pendente', pedidoPor: 'u_herti', pedidoEm: min(2500), texto: 'Cliente só pode de manhã e a Saveiro é o carro com o mostruário.', decididoPor: null, decididoEm: null }
+    /* Hora marcada à tarde, e ninguém fechou depois: fica em andamento até alguém tocar em concluir. */
+    agHoje({
+      id: 'a9', quando: 'hora', hora: '14:00', dur: 150, final: 'aberto', tipoLivre: 'Entrega e montagem de móveis', setorId: 'mov',
+      clienteNome: 'Família Zanella', localTexto: 'Rua 406, 88, Morretes, Itapema',
+      veiculoId: 've5', responsaveis: ['u_joaomarcelo', 'u_joaovitor'], criadoPor: 'u_herti', cientes: ['u_joaomarcelo'],
+      obs: 'Mesa de jantar e seis cadeiras. Conferir os pés antes de sair do galpão.', criadoEm: naVespera('17:25')
     }),
-    ag({
-      id: 'a15', data: dH1, horaInicio: '14:00', horaFim: '15:30', tipoId: 't_entrega_flores', setorId: 'flo',
-      clienteId: 'c10', responsaveis: ['u_daniela'], equipeId: 'e1', veiculoId: 've1', status: 'confirmado', criadoPor: 'u_luciana',
-      obs: 'Arranjos para a mesa do casamento. Entregar na casa da cliente.', criadoEm: min(180)
+    agHoje({
+      id: 'a10', quando: 'dia_todo', final: 'aberto', tipoLivre: 'Impermeabilização dos móveis soltos', setorId: 'mov',
+      clienteNome: 'Otávio Brandt', localTexto: 'Ed. Costa Esmeralda (Centro)',
+      responsaveis: ['u_samuel'], responsavelTexto: 'equipe da impermeabilizadora', criadoPor: 'u_samuel',
+      obs: 'Sofá, poltronas e cabeceira. O apartamento fica fechado até secar.', criadoEm: naVespera('16:50')
     }),
-    ag({
-      id: 'a5', data: dH2, horaInicio: '14:00', horaFim: '17:00', tipoId: 't_levantamento', setorId: 'dec',
-      clienteId: 'c1', responsaveis: ['u_eber', 'u_herti'], equipeId: 'e4', veiculoId: null, status: 'confirmado', criadoPor: 'u_eber',
-      obs: 'Primeira visita do projeto. Levar mostruário de tecidos e medidor a laser.'
+    agHoje({
+      id: 'a11', quando: 'hora', hora: '10:30', dur: 60, final: 'nao_realizado', tipoLivre: 'Escolha de papéis e buscar persiana', setorId: 'cor',
+      clienteNome: 'Adriana Petry', localTexto: 'Loja', endereco: Object.assign({}, ENDERECO_LOJA),
+      responsaveis: ['u_eber'], criadoPor: 'u_eber',
+      obs: 'A cliente vem escolher o papel do lavabo e traz a persiana para ajuste.',
+      motivo: { opcao: 'cliente_ausente', texto: 'A cliente avisou em cima da hora que não vinha.' }, criadoEm: naVespera('15:30')
     }),
-    ag({
-      id: 'a6', data: dH2, horaInicio: '09:00', horaFim: '11:30', tipoId: 't_inst_moveis', setorId: 'ent',
-      clienteId: 'c5', responsaveis: ['u_marilene', 'u_anavitoria'], equipeId: 'e2', veiculoId: 've2', status: 'confirmado', criadoPor: 'u_ariane',
-      obs: 'Instalação das estações de trabalho, fase 1 da reforma.'
+    /* A única presença que sobrou no grupo (1.1): a Dani postando o modelo com o tipo "loja". */
+    agHoje({
+      id: 'a12', quando: 'tarde', tipoId: 't_loja', responsaveis: ['u_daniela'], criadoPor: 'u_daniela', origem: 'whatsapp',
+      criadoEm: hojeAs('12:40'),
+      aoMontar: (doc) => { doc.mensagemOriginal = mensagemDoGrupo(Object.assign({}, doc, { status: 'confirmado' })); }
     }),
-    ag({
-      id: 'a19', data: dH2, horaInicio: '10:00', horaFim: '11:30', tipoId: 't_entrega', setorId: 'ent',
-      clienteId: 'c7', responsaveis: ['u_ryan', 'u_daniela'], equipeId: 'e1', veiculoId: 've1', status: 'cancelado', criadoPor: 'u_eber',
-      obs: 'Cadeiras da mesa de jantar.', alteradoEm: min(300),
-      motivoCancelamento: { opcao: 'venda_cancelada', texto: 'Cliente trocou o pedido por outro modelo.', por: 'u_eber', quando: min(300) }
-    }),
-    ag({
-      id: 'a7', data: dH3, horaInicio: '08:00', horaFim: '12:00', tipoId: 't_inst_cortinas', setorId: 'cor',
-      clienteId: 'c3', responsaveis: ['u_eber'], equipeId: null, veiculoId: 've3', status: 'aguardando_conf', criadoPor: 'u_eber',
-      obs: 'Instalar trilho motorizado na sala. Levar escada alta, pé-direito 3,4 m.'
-    }),
-    ag({
-      id: 'a18', data: dH3, horaInicio: '14:00', horaFim: '16:00', tipoId: 't_retirada', setorId: 'ent',
-      clienteId: 'c9', responsaveis: ['u_ryan', 'u_daniela'], equipeId: 'e1', veiculoId: 've1', status: 'reagendado', criadoPor: 'u_lucimara',
-      obs: 'Retirar guarda-roupa para troca das portas na fábrica.', alteradoEm: min(1500),
-      reagendamentos: [{ de: { data: H(-1), horaInicio: '14:00', horaFim: '16:00' }, para: { data: dH3, horaInicio: '14:00', horaFim: '16:00' }, motivo: { opcao: 'cliente_pediu', texto: '' }, por: 'u_lucimara', quando: min(1500) }]
-    }),
-    ag({
-      id: 'a10', data: dH5, horaInicio: '10:00', horaFim: '12:00', tipoId: 't_visita', setorId: 'dec',
-      clienteId: 'c8', responsaveis: ['u_eber', 'u_herti'], equipeId: 'e4', veiculoId: null, status: 'aguardando_conf', criadoPor: 'u_eber',
-      obs: 'Visita inicial da cobertura duplex. Cliente pediu sugestões para área gourmet.'
-    }),
-    ag({
-      id: 'a11', data: H(6), horaInicio: '15:00', horaFim: '16:00', tipoId: 't_visita', setorId: 'flo',
-      clienteId: 'c10', responsaveis: ['u_luciana'], equipeId: null, veiculoId: null, status: 'aguardando_conf', criadoPor: 'u_luciana',
-      obs: 'Reunião na loja para definir flores do casamento.', endereco: Object.assign({}, ENDERECO_LOJA)
-    }),
-    ag({
-      id: 'a12', data: H(8), horaInicio: '08:30', horaFim: '12:00', tipoId: 't_inst_cortinas', setorId: 'cor',
-      clienteId: 'c5', responsaveis: ['u_eber'], equipeId: null, veiculoId: 've3', status: 'aguardando_conf', criadoPor: 'u_eber',
-      obs: 'Persianas rolô tela solar nas 8 janelas do escritório.'
-    }),
-    ag({
-      id: 'a8', data: dHm1, horaInicio: '09:00', horaFim: '10:30', tipoId: 't_assistencia', setorId: 'pos',
-      clienteId: 'c9', responsaveis: ['u_ryan'], equipeId: null, veiculoId: 've3', status: 'concluido', criadoPor: 'u_lucimara',
-      obs: 'Ajuste de dobradiças do guarda-roupa.', obsConclusao: 'Dobradiças trocadas, cliente conferiu as portas.', clienteAprovou: true,
-      concluidoEm: util.msDe(dHm1, '10:20'), alteradoEm: util.msDe(dHm1, '10:20'),
-      aoMontar: (doc) => marcarFeitos(doc.checklist, doc.checklist.length, 'u_ryan', (i) => util.msDe(dHm1, '09:00') + (10 + i * 12) * 60000)
-    }),
-    ag({
-      id: 'a9', data: dHm2, horaInicio: '14:00', horaFim: '16:00', tipoId: 't_entrega', setorId: 'ent',
-      clienteId: 'c7', responsaveis: ['u_ryan'], equipeId: 'e1', veiculoId: 've1', status: 'nao_realizado', criadoPor: 'u_eber',
-      obs: 'Mesa de jantar 6 lugares.', alteradoEm: util.msDe(dHm2, '14:40'),
-      motivoNaoRealizado: { opcao: 'cliente_ausente', texto: 'Cliente não estava no endereço no horário combinado.', por: 'u_ryan', quando: util.msDe(dHm2, '14:40') }
-    }),
-    ag({
-      id: 'a14', data: dHm3, horaInicio: '09:00', horaFim: '10:30', tipoId: 't_entrega_flores', setorId: 'flo',
-      clienteId: 'c4', responsaveis: ['u_daniela'], equipeId: 'e1', veiculoId: 've1', status: 'concluido', criadoPor: 'u_luciana',
-      obs: 'Arranjo semanal de lírios.', clienteAprovou: true,
-      concluidoEm: util.msDe(dHm3, '09:50'), alteradoEm: util.msDe(dHm3, '09:50'),
-      aoMontar: (doc) => marcarFeitos(doc.checklist, doc.checklist.length, 'u_daniela', (i) => util.msDe(dHm3, '09:05') + i * 10 * 60000)
+    agHoje({
+      id: 'a13', quando: 'hora', hora: '08:00', dur: 210, tipoLivre: 'Parede verde', setorId: 'pai',
+      clienteNome: 'Restaurante Mar Aberto', localTexto: 'Av. Beira Mar, 1200, Meia Praia',
+      veiculoId: 've4', responsaveis: JARDIM, equipeId: 'e3', criadoPor: 'u_ariane', cientes: JARDIM,
+      obs: 'Parede verde do salão, 6 m². Levar a estrutura e as plantas permanentes.', obsConclusao: 'Parede montada e conferida com o gerente.',
+      criadoEm: naVespera('17:15')
     }),
 
-    /* ---- Os cinco registros no formato do grupo (DIRECAO-2 2.6). Quem posta é quem faz: responsaveis = criadoPor. ---- */
+    /* ---- Os dois da véspera que ninguém fechou: continuam "em andamento" e abrem a faixa "Fechar o dia" (4.2). ---- */
     ag({
-      id: 'a20', data: dH, periodo: 'tarde', tipoId: 't_loja', responsaveis: ['u_daniela'], status: 'confirmado', criadoPor: 'u_daniela',
-      origem: 'whatsapp', criadoEm: util.msDe(dH, '12:40'),
-      aoMontar: (doc) => { doc.mensagemOriginal = mensagemDoGrupo(doc, 'Dani'); }
+      id: 'a14', data: dHm1, quando: 'tarde', tipoLivre: 'Iniciar papéis', setorId: 'dec',
+      clienteNome: 'Cristiane Volpato', localTexto: 'Ed. Vista Azul, Meia Praia',
+      veiculoId: 've5', responsaveis: ['u_joaomarcelo', 'u_luan'], criadoPor: 'u_herti', cientes: ['u_joaomarcelo', 'u_luan'], status: 'em_andamento',
+      obs: 'Papel de parede do quarto do casal e do corredor.',
+      criadoEm: util.msDe(util.addDias(dHm1, -1), '18:20'), alteradoEm: util.msDe(dHm1, '13:40')
     }),
     ag({
-      id: 'a21', data: dH, horaInicio: '11:00', horaFim: '12:00', tipoLivre: 'Medidas para natalino',
-      clienteNome: 'Josiane Prado', localTexto: 'Rua 238, n 40, ed. Vista Azul, apto 501', veiculoId: 've4',
-      responsaveis: ['u_eder'], status: 'em_andamento', criadoPor: 'u_eder', origem: 'app',
-      criadoEm: util.msDe(dH, '10:48'), alteradoEm: util.msDe(dH, '11:02')
-    }),
-    ag({
-      id: 'a22', data: dH, periodo: 'dia', tipoLivre: 'Montagem do Natal da loja', veiculoId: 've4',
-      responsaveis: ['u_luciana'], status: 'confirmado', criadoPor: 'u_luciana', origem: 'app', criadoEm: util.msDe(dHm1, '17:20')
-    }),
-    ag({
-      id: 'a23', data: dHm1, periodo: 'manha', tipoLivre: 'Entrega de arranjos', clienteNome: 'Condomínio Vista Azul',
-      responsaveis: ['u_daniela'], status: 'nao_realizado', criadoPor: 'u_daniela', origem: 'whatsapp',
-      criadoEm: util.msDe(dHm1, '07:50'), alteradoEm: util.msDe(dHm1, '11:10'),
-      /* É o "( x ) Não realizado" da captura, agora com a razão que o grupo perde. */
-      motivoNaoRealizado: { opcao: 'cliente_ausente', texto: 'Portaria não autorizou a entrada e a síndica não atendeu.', por: 'u_daniela', quando: util.msDe(dHm1, '11:10') },
-      aoMontar: (doc) => { doc.mensagemOriginal = mensagemDoGrupo(Object.assign({}, doc, { status: 'confirmado' }), 'Dani'); }
-    }),
-    ag({
-      id: 'a24', data: dH1, periodo: 'tarde', tipoId: 't_loja', responsaveis: ['u_ryan'], status: 'confirmado', criadoPor: 'u_ryan',
-      origem: 'app', criadoEm: min(95)
+      id: 'a15', data: dHm1, quando: 'depois_das', hora: '16:00', dur: 120, tipoLivre: 'Entrega tapetes sob medida', setorId: 'mov',
+      clienteNome: 'Thiago Mendonça', localTexto: 'Florianópolis',
+      veiculoId: 've1', responsaveis: EDER_RYAN, equipeId: 'e1', criadoPor: 'u_herti', cientes: EDER_RYAN, status: 'em_andamento',
+      obs: 'Dois tapetes sob medida, sala e quarto. O cliente só chega depois das 16h.',
+      criadoEm: util.msDe(util.addDias(dHm1, -1), '20:09'), alteradoEm: util.msDe(dHm1, '16:10')
     })
   ];
 
-  /* Os registros do bloco "agora", relativos ao a1 (que começa em inicioA1 = agora arredondado menos 60 min):
-     a31 em andamento no mesmo intervalo, a33 a caminho de um serviço que começa daqui a 15 a 30 min, a34 confirmado
-     que devia ter começado há 35 min e vira o único atrasado do dia. Samuel e Herti não têm registro nem presença hoje,
-     de propósito: são os dois "sem aviso" do quadro. */
-  const iniA31 = inicioA1;
-  const iniA33 = Math.min(util.arredondarMin(agoraMin, 15, 'cima') + 15, 1050);
-  const iniA34 = inicioA1 + 25;
-
-  const novosHoje = [
-    ag({
-      id: 'a31', data: dH, horaInicio: util.minParaHora(iniA31), horaFim: util.minParaHora(iniA31 + 60), tipoLivre: 'Levar pontuais',
-      clienteNome: 'Condomínio Brisas do Mar', localTexto: 'Av. Nereu Ramos, 2100, Meia Praia', veiculoTexto: 'Fiat do Sr. Adão',
-      responsaveis: ['u_cleibiane'], responsavelTexto: 'Sr. Adão (frete)', status: 'em_andamento', criadoPor: 'u_cleibiane', origem: 'whatsapp',
-      criadoEm: util.msDe(dH, util.minParaHora(iniA31)) - 20 * MS_MIN, alteradoEm: util.msDe(dH, util.minParaHora(iniA31)) + 2 * MS_MIN,
-      aoMontar: (doc) => { doc.mensagemOriginal = mensagemDoGrupo(Object.assign({}, doc, { status: 'confirmado' }), 'Cleibe'); }
-    }),
-    ag({
-      id: 'a33', data: dH, horaInicio: util.minParaHora(iniA33), horaFim: util.minParaHora(iniA33 + 60), tipoId: 't_assistencia', setorId: 'pos',
-      clienteId: 'c2', responsaveis: ['u_joaomarcelo'], veiculoId: null, status: 'a_caminho', criadoPor: 'u_lucimara',
-      obs: 'Trocar os puxadores do aparador da sala. Peças já separadas no galpão.',
-      criadoEm: min(60 * 24 * 2), alteradoEm: min(6)
-    }),
-    ag({
-      id: 'a34', data: dH, horaInicio: util.minParaHora(iniA34), horaFim: util.minParaHora(iniA34 + 45), tipoLivre: 'Explicação orçamento paisagismo',
-      clienteId: 'c11', endereco: Object.assign({}, ENDERECO_LOJA), localTexto: 'Loja',
-      responsaveis: ['u_arisson'], veiculoId: null, status: 'confirmado', criadoPor: 'u_ariane', origem: 'app',
-      obs: 'Apresentar o orçamento do jardim da cobertura para a arquiteta. Levar a planta impressa.',
-      criadoEm: min(60 * 24 * 1)
-    }),
-    agHoje({
-      id: 'a36', horaInicio: '08:30', horaFim: '09:30', tipoLivre: 'Separar peça de manhã', localTexto: 'Galpão',
-      responsaveis: ['u_marilene', 'u_anavitoria'], veiculoId: null, criadoPor: 'u_marilene', origem: 'whatsapp',
-      criadoEm: hojeAs('08:05'),
-      aoMontar: (doc) => { doc.mensagemOriginal = mensagemDoGrupo(Object.assign({}, doc, { status: 'confirmado' }), 'Marilene'); }
-    }),
-    agHoje({
-      id: 'a38', horaInicio: '08:00', horaFim: '09:30', tipoId: 't_manutencao_jardim', setorId: 'pai',
-      clienteId: 'c4', responsaveis: ['u_aquirony', 'u_vilson'], equipeId: 'e3', veiculoId: 've3', criadoPor: 'u_ariane',
-      obs: 'Poda das roseiras e adubação do canteiro da frente.', obsConclusao: 'Poda feita, adubo aplicado. Cliente pediu orçamento de forração para o fundo.'
-    }),
-    agHoje({
-      id: 'a40', horaInicio: '10:00', horaFim: '11:30', tipoId: 't_entrega', setorId: 'ent',
-      clienteId: 'c10', responsaveis: ['u_marilene', 'u_anavitoria'], equipeId: 'e2', veiculoId: 've2', criadoPor: 'u_eber',
-      obs: 'Aparador e dois bancos para o casamento. Deixar na sala de estar.', obsConclusao: 'Entregue e conferido com a cliente.'
-    }),
-    agHoje({
-      id: 'a41', horaInicio: '10:30', horaFim: '11:30', tipoId: 't_medicao', setorId: 'cor', final: 'nao_realizado',
-      clienteNome: 'Neide Salvador', localTexto: 'Rua 1101, 85, Centro, Balneário Camboriú', responsaveis: ['u_eber'], veiculoId: null, criadoPor: 'u_eber',
-      obs: 'Medir persianas da sala e da cozinha.',
-      motivo: { opcao: 'endereco_errado', texto: 'O número não existe na rua e a cliente não atendeu o telefone.' }
-    }),
-    ag({
-      id: 'a42', data: dH, horaInicio: '15:30', horaFim: '17:00', tipoId: 't_montagem', setorId: 'mov',
-      clienteId: 'c7', responsaveis: ['u_marilene', 'u_anavitoria'], equipeId: 'e2', veiculoId: 've2', status: 'cancelado', criadoPor: 'u_eder',
-      obs: 'Montagem do painel da TV e da estante.', alteradoEm: min(200),
-      motivoCancelamento: { opcao: 'cliente_desistiu', texto: 'Cliente vai montar com o marceneiro dele.', por: 'u_eder', quando: min(200) }
-    }),
-    /* Reagendado para o fim da tarde de hoje; se o seed nasce depois das 15:30, vai para amanhã de manhã, senão já
-       nasceria atrasado. */
-    ag(Object.assign({
-      id: 'a43', tipoId: 't_inst_cortinas', setorId: 'cor',
-      clienteNome: 'Cláudia Bittencourt', localTexto: 'Rua 402, 150, ap 1201, Centro, Balneário Camboriú',
-      responsaveis: ['u_eber'], veiculoId: 've4', status: 'reagendado', criadoPor: 'u_ariane',
-      obs: 'Cortina de linho da sala, trilho simples. Tecido chegou da fábrica.', alteradoEm: min(1400)
-    }, agoraMin <= 930 ? { data: dH, horaInicio: '16:30', horaFim: '18:00' } : { data: D1, horaInicio: '09:00', horaFim: '10:30' }, {
-      reagendamentos: [{ de: { data: P2, horaInicio: '14:00', horaFim: '15:30' }, para: agoraMin <= 930 ? { data: dH, horaInicio: '16:30', horaFim: '18:00' } : { data: D1, horaInicio: '09:00', horaFim: '10:30' }, motivo: { opcao: 'produto_nao_chegou', texto: 'Tecido atrasou na fábrica.' }, por: 'u_ariane', quando: min(1400) }]
-    })),
-    ag({
-      id: 'a44', data: dH, periodo: 'tarde', tipoLivre: 'Organizar estoque de Natal', localTexto: 'Galpão',
-      responsaveis: ['u_joaomarcelo'], veiculoId: null, status: 'confirmado', criadoPor: 'u_joaomarcelo', origem: 'whatsapp',
-      criadoEm: hojeAs('12:35'),
-      aoMontar: (doc) => { doc.mensagemOriginal = mensagemDoGrupo(doc, 'Marcelo'); }
-    })
-  ];
-
-  /* Os próximos dias. D1 é amanhã (ou o primeiro dia útil), D2 é o dia lotado, D4x é o H+4 sem Baú e sem Daniela. */
+  /* ================= Os próximos dias ================= */
   const conf = (spec) => ag(Object.assign({ status: 'confirmado' }, spec));
   const futuros = [];
-  /* Guarda contra conflito falso: em outra data de geração, dataAberta pode empurrar um registro do seed original
-     (a6, a18...) para o mesmo dia de um registro novo com a mesma dupla ou o mesmo carro. Quando isso acontece, o
-     registro novo vai para o próximo dia útil em que cabe (até quatro tentativas, senão fica de fora), em vez de
-     nascer em conflito. Na data de referência da rodada (quinta, 24/09/2026) nada muda de lugar. */
+  /* Guarda contra conflito falso: em outra data de geração, um registro pode cair num dia em que o carro está na
+     oficina, a pessoa está de folga, ou a mesma dupla e o mesmo carro já têm hora marcada. Quando isso acontece, o
+     registro vai para o próximo dia útil em que cabe (até quatro tentativas, senão fica de fora), em vez de nascer em
+     conflito. Só hora marcada contra hora marcada conta: registro por período avisa, não bloqueia. */
   const STATUS_ATIVOS_SEED = ['aguardando_conf', 'confirmado', 'a_caminho', 'em_andamento', 'reagendado'];
   const sobrepoeSeed = (a, b) => util.horaParaMin(a.horaInicio) < util.horaParaMin(b.horaFim) && util.horaParaMin(b.horaInicio) < util.horaParaMin(a.horaFim);
   const colide = (cand) => {
+    if (!STATUS_ATIVOS_SEED.includes(cand.status)) return false;
     if (cand.veiculoId === 've2' && cand.data === H(4)) return true;
     if (cand.veiculoId === 've3' && cand.data === H(8)) return true;
     if (cand.responsaveis.includes('u_daniela') && cand.data === H(4)) return true;
@@ -771,258 +752,265 @@ export function gerarSeed(hoje, agoraMin) {
     }
   };
 
+  /* Amanhã: 8 serviços, postados hoje no fim da tarde (ou antes, quando o seed nasce de manhã). */
   emDia(D1, [
-    (d) => ag({
-      id: 'a50', data: d, horaInicio: '09:00', horaFim: '10:30', tipoLivre: 'Troca do motor', clienteNome: 'Rodrigo Amaral',
-      localTexto: 'Rua 1500, 320, ap 1402, Centro, Balneário Camboriú', responsaveis: ['u_samuel', 'u_ryan'], veiculoId: 've1',
-      status: 'confirmado', criadoPor: 'u_samuel', origem: 'whatsapp', criadoEm: min(150),
-      aoMontar: (doc) => { doc.mensagemOriginal = mensagemDoGrupo(doc, 'Samuel'); }
+    (d) => conf({
+      id: 'a20', data: d, quando: 'hora', hora: '08:00', dur: 120, tipoId: 't_entrega', setorId: 'ent', origem: 'loja',
+      clienteId: 'c1', veiculoId: 've1', responsaveis: EDER_RYAN, equipeId: 'e1', criadoPor: 'u_herti', cientes: ['u_eder'], ordemRota: 1,
+      obs: 'Cama box, cabeceira estofada e criados-mudos da suíte. Elevador de serviço liberado das 08:00 às 12:00.', criadoEm: hojeAs('17:09')
     }),
     (d) => conf({
-      id: 'a51', data: d, horaInicio: '08:30', horaFim: '11:30', tipoId: 't_inst_moveis', setorId: 'ent',
-      clienteId: 'c1', responsaveis: ['u_marilene', 'u_anavitoria'], equipeId: 'e2', veiculoId: 've2', criadoPor: 'u_eber',
-      obs: 'Cama box, cabeceira estofada e criados-mudos da suíte. Elevador de serviço liberado das 08:00 às 12:00.'
+      id: 'a21', data: d, quando: 'manha', tipoLivre: 'Montagem e organização', setorId: 'mov',
+      clienteNome: 'Família Schneider', localTexto: 'Rua 1926, 40, Centro, Balneário Camboriú',
+      veiculoId: 've1', responsaveis: EDER_RYAN, equipeId: 'e1', criadoPor: 'u_herti', cientes: [], depoisDeId: 'a20', ordemRota: 2,
+      obs: 'Na sequência da entrega da Meia Praia. Montar o rack e organizar os armários da cozinha.', criadoEm: hojeAs('17:14')
     }),
     (d) => conf({
-      id: 'a52', data: d, horaInicio: '14:00', horaFim: '15:00', tipoId: 't_entrega', setorId: 'ent',
-      clienteNome: 'Ana Paula Lemos', localTexto: 'Rua 232, 55, ap 301, Meia Praia', responsaveis: ['u_cleibiane', 'u_joaomarcelo'], veiculoId: 've2', criadoPor: 'u_eber',
-      obs: 'Mesa de centro e tapete da sala.'
-    }),
-    (d) => ag({
-      id: 'a53', data: d, horaInicio: '14:00', horaFim: '17:00', tipoId: 't_inst_cortinas', setorId: 'cor',
-      clienteId: 'c6', responsaveis: ['u_maria'], veiculoId: 've4', status: 'aguardando_conf', criadoPor: 'u_eber', criadoEm: min(240),
-      obs: 'Blackout do quarto do casal e voil da sala. Confirmar com a cliente se o porteiro libera a escada.'
-    })
-  ]);
-
-  emDia(sabadoProximo, [
-    (d) => conf({
-      id: 'a54', data: d, horaInicio: '09:00', horaFim: '09:45', tipoId: 't_entrega_flores', setorId: 'flo',
-      clienteId: 'c4', responsaveis: ['u_daniela'], veiculoId: 've1', criadoPor: 'u_luciana',
-      obs: 'Arranjo de sábado, lírios e astromélias.'
+      id: 'a22', data: d, quando: 'hora', hora: '09:00', dur: 180, tipoLivre: 'Instalar cortina', setorId: 'cor',
+      clienteNome: 'Ana Paula Lemos', localTexto: 'Rua 232, 55, ap 301, Meia Praia',
+      veiculoId: 've4', responsaveis: MARI_ANA, criadoPor: 'u_eber', cientes: MARI_ANA,
+      obs: 'Blackout do quarto do casal e voil da sala.', criadoEm: hojeAs('18:03')
     }),
     (d) => conf({
-      id: 'a55', data: d, horaInicio: '10:00', horaFim: '11:00', tipoId: 't_assistencia', setorId: 'pos',
-      clienteNome: 'Marcos Tavares', localTexto: 'Rua 264, 310, ap 902, Meia Praia', responsaveis: ['u_samuel'], veiculoId: null, criadoPor: 'u_lucimara',
-      obs: 'Gaveta do criado-mudo saindo do trilho.'
-    })
-  ]);
-
-  emDia(D4x, [
-    (d) => conf({
-      id: 'a56', data: d, horaInicio: '09:00', horaFim: '12:00', tipoId: 't_inst_cortinas', setorId: 'cor',
-      clienteNome: 'Dr. Fábio Nunes', localTexto: 'Rua 2000, 1200, sala 508, Centro, Balneário Camboriú', responsaveis: ['u_maria'], veiculoId: 've4', criadoPor: 'u_eber',
-      obs: 'Persianas rolô nas três salas do consultório.'
+      id: 'a23', data: d, quando: 'primeiro_horario', dur: 90, tipoLivre: 'Entrega de pinheiro de Natal', setorId: 'dec',
+      clienteNome: 'Clínica Sorriso Itapema', localTexto: 'Rua 244, 300, sala 2, Meia Praia',
+      veiculoId: 've5', responsaveis: CLEBI_NENA, criadoPor: 'u_cleibiane', cientes: [],
+      obs: 'Pinheiro de 1,80 m já decorado. Entregar antes de a clínica abrir.', criadoEm: hojeAs('18:29')
     }),
     (d) => conf({
-      id: 'a57', data: d, horaInicio: '09:00', horaFim: '10:30', tipoId: 't_entrega', setorId: 'ent',
-      clienteId: 'c10', responsaveis: ['u_cleibiane', 'u_joaomarcelo'], veiculoId: 've1', criadoPor: 'u_herti',
-      obs: 'Cadeiras da sala de jantar, 6 unidades.'
+      id: 'a24', data: d, quando: 'tarde', tipoLivre: 'Floreira e vasos', setorId: 'dec',
+      clienteNome: 'Marina Dalcin', localTexto: 'Rua 263, 120, Meia Praia',
+      veiculoId: 've3', responsaveis: FELIPE_FRAN, criadoPor: 'u_arisson', cientes: ['u_fran'],
+      obs: 'Floreira da sacada e três vasos da sala.', criadoEm: hojeAs('17:48')
     }),
     (d) => conf({
-      id: 'a58', data: d, horaInicio: '10:30', horaFim: '11:30', tipoId: 't_assistencia', setorId: 'pos',
-      clienteId: 'c7', responsaveis: ['u_samuel'], veiculoId: null, criadoPor: 'u_lucimara',
-      obs: 'Regular a porta do buffet, está raspando na base.'
+      id: 'a25', data: d, quando: 'depois_das', hora: '15:00', dur: 60, tipoLivre: 'Revisar papel', setorId: 'dec',
+      clienteNome: 'Cristiane Volpato', localTexto: 'Ed. Vista Azul, Meia Praia',
+      responsaveis: ['u_joaomarcelo'], criadoPor: 'u_herti', cientes: [],
+      obs: 'Conferir as emendas do corredor depois que a cola secar.', criadoEm: hojeAs('18:35')
+    }),
+    (d) => conf({
+      id: 'a26', data: d, quando: 'dia_todo', tipoLivre: 'Natal e medidas', setorId: 'dec',
+      clienteNome: 'Escola Pequeno Príncipe', localTexto: 'Rua 280, 900, Andorinha, Itapema',
+      veiculoId: 've2', responsaveis: ['u_daniela', 'u_joaovitor'], criadoPor: 'u_daniela', cientes: ['u_joaovitor'],
+      obs: 'Árvore do pátio, guirlandas das salas e medidas do portão.', criadoEm: hojeAs('17:30')
+    }),
+    (d) => conf({
+      id: 'a27', data: d, quando: 'manha', tipoLivre: 'Levar papéis', setorId: 'dec',
+      clienteNome: 'Bruna Scheffer', localTexto: 'Rua 254, 310, Meia Praia', carona: 've4',
+      responsaveis: ['u_luan'], criadoPor: 'u_herti', cientes: [],
+      obs: 'Três rolos do papel do lavabo. Vai de carona na Strada, que passa pela Meia Praia.', criadoEm: hojeAs('18:40')
     })
   ]);
 
   emDia(D2, [
     (d) => conf({
-      id: 'a59', data: d, horaInicio: '08:00', horaFim: '09:30', tipoId: 't_entrega', setorId: 'ent',
-      clienteNome: 'Henrique Bauer', localTexto: 'Rua 268, 120, casa 2, Meia Praia', responsaveis: ['u_ryan', 'u_daniela'], equipeId: 'e1', veiculoId: 've1', criadoPor: 'u_eber',
+      id: 'a30', data: d, quando: 'hora', hora: '08:30', dur: 180, tipoLivre: 'Instalação de persiana', setorId: 'cor',
+      clienteNome: 'Dr. Fábio Nunes', localTexto: 'Rua 2000, 1200, sala 508, Centro, Balneário Camboriú',
+      veiculoId: 've4', responsaveis: MARI_ANA, criadoPor: 'u_eber', cientes: ['u_maria'],
+      obs: 'Persianas rolô nas três salas do consultório.'
+    }),
+    (d) => conf({
+      id: 'a31', data: d, quando: 'manha', tipoLivre: 'Entrega de móveis', setorId: 'mov',
+      clienteNome: 'Henrique Bauer', localTexto: 'Rua 268, 120, casa 2, Meia Praia',
+      veiculoId: 've1', responsaveis: EDER_RYAN, equipeId: 'e1', criadoPor: 'u_herti', cientes: EDER_RYAN,
       obs: 'Sofá de 3 lugares e puff. Casa de esquina, portão largo.'
     }),
     (d) => conf({
-      id: 'a60', data: d, horaInicio: '10:00', horaFim: '10:45', tipoId: 't_entrega_flores', setorId: 'flo',
-      clienteNome: 'Clínica Sorriso Itapema', localTexto: 'Rua 244, 300, sala 2, Meia Praia', responsaveis: ['u_daniela'], veiculoId: 've1', criadoPor: 'u_luciana',
-      obs: 'Arranjo da recepção, troca semanal.'
+      id: 'a32', data: d, quando: 'tarde', tipoLivre: 'Entrega e montagem de móveis', setorId: 'mov',
+      clienteNome: 'Pousada Recanto das Ondas', localTexto: 'Perequê, Porto Belo',
+      veiculoId: 've1', responsaveis: EDER_RYAN, equipeId: 'e1', criadoPor: 'u_herti', cientes: [],
+      obs: 'Camas e criados de quatro quartos. Levar parafusadeira extra.'
     }),
     (d) => conf({
-      id: 'a61', data: d, horaInicio: '13:30', horaFim: '15:00', tipoId: 't_entrega', setorId: 'ent',
-      clienteId: 'c8', responsaveis: ['u_ryan', 'u_daniela'], equipeId: 'e1', veiculoId: 've1', criadoPor: 'u_eber',
-      obs: 'Poltronas da área gourmet, 4 unidades.'
-    }),
-    (d) => conf({
-      id: 'a62', data: d, horaInicio: '08:00', horaFim: '12:00', tipoId: 't_plantio', setorId: 'pai',
-      clienteId: 'c2', responsaveis: ['u_aquirony', 'u_vilson'], equipeId: 'e3', veiculoId: 've3', criadoPor: 'u_ariane',
-      obs: 'Jardim frontal, fase 1: canteiros e grama.'
-    }),
-    (d) => conf({
-      id: 'a63', data: d, horaInicio: '09:00', horaFim: '10:00', tipoId: 't_medicao', setorId: 'cor',
-      clienteNome: 'Salão Espaço Bella', localTexto: 'Av. Nereu Ramos, 1500, sala 3, Centro', responsaveis: ['u_eber'], veiculoId: null, criadoPor: 'u_eber',
-      obs: 'Medir as duas vitrines para persiana.'
-    }),
-    (d) => conf({
-      id: 'a64', data: d, horaInicio: '09:00', horaFim: '12:00', tipoId: 't_inst_cortinas', setorId: 'cor',
-      clienteId: 'c3', responsaveis: ['u_maria'], veiculoId: 've4', criadoPor: 'u_eber',
-      obs: 'Blackout dos dois quartos. A sala motorizada fica com o Eber em outra data.'
-    }),
-    (d) => conf({
-      id: 'a65', data: d, horaInicio: '14:00', horaFim: '16:00', tipoId: 't_montagem', setorId: 'mov',
-      clienteNome: 'Pousada Recanto das Ondas', localTexto: 'Av. Vereador Manoel José dos Santos, 800, Bombas, Bombinhas', responsaveis: ['u_cleibiane', 'u_joaomarcelo'], veiculoId: 've2', criadoPor: 'u_herti',
-      obs: 'Camas e criados de 4 quartos. Levar parafusadeira extra.'
-    }),
-    (d) => conf({
-      id: 'a66', data: d, horaInicio: '08:30', horaFim: '11:30', tipoId: 't_inst_moveis', setorId: 'ent',
-      clienteId: 'c5', responsaveis: ['u_marilene', 'u_anavitoria'], equipeId: 'e2', veiculoId: 've2', criadoPor: 'u_ariane',
-      obs: 'Fase 2 da reforma: armários da copa e recepção.'
-    }),
-    (d) => conf({
-      id: 'a67', data: d, horaInicio: '14:00', horaFim: '15:00', tipoId: 't_assistencia', setorId: 'pos',
-      clienteId: 'c6', responsaveis: ['u_samuel'], veiculoId: null, criadoPor: 'u_lucimara',
-      obs: 'Regular o pé da poltrona Berger entregue esta semana.'
+      id: 'a33', data: d, quando: 'dia_todo', tipoLivre: 'Natal e medidas', setorId: 'dec',
+      clienteNome: 'Condomínio Brisas do Mar', localTexto: 'Morretes, Itapema',
+      veiculoId: 've5', responsaveis: CLEBI_NENA, criadoPor: 'u_cleibiane', cientes: ['u_marilene'],
+      obs: 'Decoração do salão de festas e da portaria.'
     }),
     (d) => ag({
-      id: 'a68', data: d, horaInicio: '15:30', horaFim: '16:15', tipoLivre: 'Explicação orçamento decoração', clienteNome: 'Casal Ferreira',
-      endereco: Object.assign({}, ENDERECO_LOJA), localTexto: 'Loja', responsaveis: ['u_arisson'], veiculoId: null, status: 'confirmado', criadoPor: 'u_arisson', origem: 'app',
-      obs: 'Sala e varanda do apartamento novo. Mostruário de tecidos na mesa 2.'
+      id: 'a34', data: d, quando: 'hora', hora: '14:00', tipoId: 't_medicao', setorId: 'cor', origem: 'loja',
+      clienteId: 'c3', responsaveis: ['u_eber'], criadoPor: 'u_eber', status: 'aguardando_conf',
+      obs: 'Medição final para cortinas motorizadas da sala e blackout dos quartos.'
     })
   ]);
 
   emDia(D3, [
     (d) => conf({
-      id: 'a69', data: d, horaInicio: '09:00', horaFim: '11:00', tipoId: 't_montagem', setorId: 'mov',
-      clienteNome: 'Sr. Osmar Kretzer', localTexto: 'Rua 900, 210, Centro, Balneário Camboriú', responsaveis: ['u_marilene', 'u_anavitoria'], equipeId: 'e2', veiculoId: 've2', criadoPor: 'u_herti',
-      obs: 'Guarda-roupa 6 portas, segunda tentativa. Kit de ferragens chegou da fábrica.'
+      id: 'a35', data: d, quando: 'primeiro_horario', dur: 90, tipoLivre: 'Entrega de pinheiro de Natal', setorId: 'dec',
+      clienteNome: 'Restaurante Mar Aberto', localTexto: 'Av. Beira Mar, 1200, Meia Praia',
+      veiculoId: 've5', responsaveis: ['u_daniela', 'u_joaovitor'], criadoPor: 'u_daniela', cientes: [],
+      obs: 'Pinheiro do salão, antes de o restaurante abrir.'
     }),
     (d) => conf({
-      id: 'a70', data: d, horaInicio: '09:00', horaFim: '10:30', tipoId: 't_entrega', setorId: 'ent',
-      clienteNome: 'Restaurante Mar Aberto', localTexto: 'Av. Beira Mar, 1200, Meia Praia', responsaveis: ['u_ryan', 'u_daniela'], equipeId: 'e1', veiculoId: 've1', criadoPor: 'u_eber',
-      obs: 'Doze cadeiras do salão. Entregar pela porta dos fundos, antes do almoço.'
+      id: 'a36', data: d, quando: 'hora', hora: '09:00', dur: 150, tipoLivre: 'Instalação de trilhos', setorId: 'cor',
+      clienteNome: 'Salão Espaço Bella', localTexto: 'Av. Nereu Ramos, 1500, sala 3, Centro',
+      veiculoId: 've1', responsaveis: EDER_RYAN, equipeId: 'e1', criadoPor: 'u_eber', cientes: ['u_ryan'],
+      obs: 'Trilho suíço nas duas vitrines.'
     }),
     (d) => conf({
-      id: 'a71', data: d, horaInicio: '13:30', horaFim: '16:30', tipoId: 't_manutencao_jardim', setorId: 'pai',
-      clienteNome: 'Residencial Jardins do Atlântico', localTexto: 'Rua 250, 400, Meia Praia', responsaveis: ['u_aquirony', 'u_vilson'], equipeId: 'e3',
-      veiculoId: d === H(8) ? 've4' : 've3', criadoPor: 'u_ariane',
+      id: 'a37', data: d, quando: 'tarde', tipoLivre: 'Decoração', setorId: 'dec',
+      clienteNome: 'Casal Ferreira', localTexto: 'Ed. Porto Sereno (Centro), Porto Belo',
+      veiculoId: 've3', responsaveis: FELIPE_FRAN, criadoPor: 'u_arisson', cientes: [],
+      obs: 'Sala e varanda do apartamento novo.'
+    }),
+    (d) => conf({
+      id: 'a38', data: d, quando: 'hora', hora: '13:30', tipoId: 't_manutencao_jardim', setorId: 'pai', origem: 'loja',
+      clienteNome: 'Residencial Jardins do Atlântico', localTexto: 'Rua 250, 400, Meia Praia',
+      veiculoId: 've4', responsaveis: JARDIM, equipeId: 'e3', criadoPor: 'u_ariane', cientes: JARDIM,
       obs: 'Poda das palmeiras da entrada e limpeza dos canteiros da piscina.'
     }),
+    (d) => ag({
+      id: 'a39', data: d, quando: 'hora', hora: '15:30', dur: 90, tipoLivre: 'Entrega de banquetas', setorId: 'mov',
+      clienteNome: 'Sr. Osmar Kretzer', localTexto: 'Rua 900, 210, Centro, Balneário Camboriú',
+      veiculoId: 've1', responsaveis: EDER_RYAN, equipeId: 'e1', criadoPor: 'u_herti', status: 'cancelado',
+      obs: 'Duas banquetas do balcão.', alteradoEm: min(200),
+      motivoCancelamento: { opcao: 'cliente_desistiu', texto: 'O cliente trocou as banquetas por outro modelo.', por: 'u_herti', quando: min(200) }
+    })
+  ]);
+
+  /* O sábado do grupo: "sábado primeiro horário" e "sábado na sequência da entrega" (seção 3). */
+  emDia(sabadoProximo, [
     (d) => conf({
-      id: 'a72', data: d, horaInicio: '14:00', horaFim: '15:00', tipoId: 't_medicao', setorId: 'cor',
-      clienteId: 'c1', responsaveis: ['u_eber'], veiculoId: null, criadoPor: 'u_eber',
-      obs: 'Cortinas da sala e do quarto do casal.'
+      id: 'a40', data: d, quando: 'primeiro_horario', dur: 90, tipoLivre: 'Entrega de móveis', setorId: 'mov',
+      clienteNome: 'Marcos Tavares', localTexto: 'Rua 3100, 85, Centro, Balneário Camboriú',
+      veiculoId: 've1', responsaveis: EDER_RYAN, equipeId: 'e1', criadoPor: 'u_herti', cientes: ['u_eder'], ordemRota: 1,
+      obs: 'Aparador e espelho do hall.'
+    }),
+    (d) => conf({
+      id: 'a41', data: d, quando: 'manha', tipoLivre: 'Entrega de banquetas', setorId: 'mov',
+      clienteNome: 'Família Zanella', localTexto: 'Rua 406, 88, Morretes, Itapema',
+      veiculoId: 've1', responsaveis: EDER_RYAN, equipeId: 'e1', criadoPor: 'u_herti', cientes: [], depoisDeId: 'a40', ordemRota: 2,
+      obs: 'Na sequência da entrega de Balneário Camboriú.'
     })
   ]);
 
   emDia(D4, [
     (d) => conf({
-      id: 'a73', data: d, horaInicio: '08:30', horaFim: '10:00', tipoId: 't_entrega', setorId: 'ent',
-      clienteId: 'c9', responsaveis: ['u_ryan', 'u_daniela'], equipeId: 'e1', veiculoId: 've1', criadoPor: 'u_lucimara',
-      obs: 'Guarda-roupa de volta da fábrica com as portas novas. Conferir alinhamento com o cliente.'
+      id: 'a42', data: d, quando: 'dia_todo', tipoLivre: 'Montagem e organização', setorId: 'mov',
+      clienteNome: 'Família Zanella', localTexto: 'Rua 406, 88, Morretes, Itapema',
+      veiculoId: 've5', responsaveis: ['u_joaomarcelo', 'u_luan'], criadoPor: 'u_herti', cientes: ['u_luan'],
+      obs: 'Guarda-roupa do casal e estante da sala.'
+    }),
+    (d) => ag({
+      id: 'a43', data: d, quando: 'hora', hora: '09:00', tipoId: 't_inst_cortinas', setorId: 'cor', origem: 'loja',
+      clienteNome: 'Cláudia Bittencourt', localTexto: 'Rua 402, 150, ap 1201, Centro, Balneário Camboriú',
+      veiculoId: 've4', responsaveis: ['u_maria'], criadoPor: 'u_ariane', status: 'reagendado',
+      obs: 'Cortina de linho da sala, trilho simples. O tecido chegou da fábrica.', alteradoEm: min(1400),
+      reagendamentos: [{ de: { data: P2, horaInicio: '14:00', horaFim: '17:00' }, para: { data: d, horaInicio: '09:00', horaFim: '12:00' }, motivo: { opcao: 'produto_nao_chegou', texto: 'O tecido atrasou na fábrica.' }, por: 'u_ariane', quando: min(1400) }]
     }),
     (d) => conf({
-      id: 'a74', data: d, horaInicio: '13:30', horaFim: '16:30', tipoId: 't_inst_cortinas', setorId: 'cor',
-      clienteNome: 'Ana Paula Lemos', localTexto: 'Rua 232, 55, ap 301, Meia Praia', responsaveis: ['u_maria'], veiculoId: 've4', criadoPor: 'u_eber',
-      obs: 'Cortina da sala e blackout do quarto.'
-    }),
-    (d) => conf({
-      id: 'a75', data: d, horaInicio: '09:00', horaFim: '11:00', tipoId: 't_entrega', setorId: 'ent',
-      clienteNome: 'Escola Pequeno Príncipe', localTexto: 'Rua 280, 900, Andorinha', responsaveis: ['u_cleibiane', 'u_joaomarcelo'], veiculoId: 've2', criadoPor: 'u_herti',
-      obs: 'Mesa e 12 cadeiras da sala dos professores. Entregar antes do intervalo das 10:00.'
-    }),
-    (d) => conf({
-      id: 'a76', data: d, horaInicio: '14:00', horaFim: '16:00', tipoId: 't_levantamento', setorId: 'dec',
-      clienteNome: 'Família Schneider', localTexto: 'Rua 1926, 40, Centro, Balneário Camboriú', responsaveis: ['u_eber', 'u_herti'], equipeId: 'e4', veiculoId: null, criadoPor: 'u_eber',
-      obs: 'Casa inteira, três quartos e área gourmet. Cliente indicado pela Ateliê Vera.'
+      id: 'a44', data: d, quando: 'tarde', tipoLivre: 'Entrega tapetes sob medida', setorId: 'mov',
+      clienteNome: 'Thiago Mendonça', localTexto: 'Florianópolis',
+      veiculoId: 've1', responsaveis: EDER_RYAN, equipeId: 'e1', criadoPor: 'u_herti', cientes: [],
+      obs: 'O terceiro tapete, o do escritório.'
     })
   ]);
 
   emDia(D5, [
     (d) => conf({
-      id: 'a77', data: d, horaInicio: '08:00', horaFim: '10:00', tipoId: 't_manutencao_jardim', setorId: 'pai',
-      clienteId: 'c4', responsaveis: ['u_aquirony', 'u_vilson'], equipeId: 'e3', veiculoId: 've4', criadoPor: 'u_ariane',
-      obs: 'Forração do fundo, conforme orçamento aprovado. A Saveiro está na oficina, vai a Strada.'
+      id: 'a45', data: d, quando: 'manha', tipoLivre: 'Natal e medidas', setorId: 'dec',
+      clienteNome: 'Clínica Sorriso Itapema', localTexto: 'Rua 244, 300, sala 2, Meia Praia',
+      veiculoId: 've5', responsaveis: CLEBI_NENA, criadoPor: 'u_cleibiane', cientes: [],
+      obs: 'Trocar os laços do pinheiro e medir a guirlanda da porta.'
     }),
     (d) => conf({
-      id: 'a78', data: d, horaInicio: '09:00', horaFim: '12:00', tipoId: 't_inst_moveis', setorId: 'ent',
-      clienteId: 'c8', responsaveis: ['u_marilene', 'u_anavitoria'], equipeId: 'e2', veiculoId: 've2', criadoPor: 'u_eber',
-      obs: 'Estante da sala e aparador do hall da cobertura.'
+      id: 'a46', data: d, quando: 'hora', hora: '10:00', dur: 120, tipoLivre: 'Iniciar papéis', setorId: 'dec',
+      clienteNome: 'Adriana Petry', localTexto: 'Rua 300, 45, Meia Praia',
+      veiculoId: 've3', responsaveis: ['u_joaomarcelo', 'u_luan'], criadoPor: 'u_herti', cientes: [],
+      obs: 'Papel do lavabo e da parede da TV.'
     }),
     (d) => conf({
-      id: 'a79', data: d, horaInicio: '14:00', horaFim: '14:45', tipoId: 't_entrega_flores', setorId: 'flo',
-      clienteNome: 'Restaurante Mar Aberto', localTexto: 'Av. Beira Mar, 1200, Meia Praia', responsaveis: ['u_daniela'], veiculoId: 've1', criadoPor: 'u_luciana',
-      obs: 'Arranjos das mesas, troca de sexta.'
+      id: 'a47', data: d, quando: 'depois_das', hora: '16:00', dur: 90, tipoLivre: 'Finalização', setorId: 'mov',
+      clienteNome: 'Construtora Horizonte Sul - Renata', localTexto: 'Ed. Torre Marfim - Balneário Camboriú',
+      veiculoId: 've1', responsaveis: EDER_RYAN, equipeId: 'e1', criadoPor: 'u_herti', cientes: [],
+      obs: 'Últimos ajustes do decorado antes da entrega das chaves.'
     })
   ]);
 
-  /* A semana passada: concluídos com checklist inteiro e um não realizado (a87), para Passados e a auditoria. */
+  /* ================= A semana passada: concluídos, e um não realizado (a68) ================= */
   const passados = [];
   const emDiaPassado = (dia, lista) => { if (dia) for (const spec of lista) passados.push(spec(dia)); };
 
   emDiaPassado(P1, [
     (d) => agPassado({
-      id: 'a80', data: d, horaInicio: '09:00', horaFim: '11:30', tipoId: 't_montagem', setorId: 'mov',
-      clienteId: 'c10', responsaveis: ['u_marilene', 'u_anavitoria'], equipeId: 'e2', veiculoId: 've2', criadoPor: 'u_herti',
-      obs: 'Mesa de 8 lugares e cadeiras para o casamento.', obsConclusao: 'Montada e nivelada. Cliente conferiu as cadeiras.'
+      id: 'a60', data: d, quando: 'hora', hora: '13:30', dur: 120, tipoLivre: 'Instalação de persiana', setorId: 'cor',
+      clienteNome: 'Ana Paula Lemos', localTexto: 'Rua 232, 55, ap 301, Meia Praia',
+      veiculoId: 've4', responsaveis: MARI_ANA, criadoPor: 'u_eber', obs: 'Persiana da cozinha.', obsConclusao: 'Instalada e testada com a cliente.'
     }),
     (d) => agPassado({
-      id: 'a81', data: d, horaInicio: '13:30', horaFim: '16:30', tipoId: 't_manutencao_jardim', setorId: 'pai',
-      clienteId: 'c7', responsaveis: ['u_aquirony', 'u_vilson'], equipeId: 'e3', veiculoId: 've3', criadoPor: 'u_ariane',
-      obs: 'Poda geral e adubação.', obsConclusao: 'Poda e adubação feitas. Recolhemos 6 sacos de resíduo.'
+      id: 'a61', data: d, quando: 'manha', tipoLivre: 'Decoração', setorId: 'dec',
+      clienteNome: 'Casal Ferreira', localTexto: 'Rua 263, 40, Meia Praia',
+      responsaveis: FELIPE_FRAN, criadoPor: 'u_arisson', obs: 'Primeira visita, levar o mostruário.', obsConclusao: 'Medidas e fotos feitas.'
+    }),
+    (d) => agPassado({
+      id: 'a62', data: d, quando: 'hora', hora: '18:00', dur: 30, tipoLivre: 'Escolha de papéis', setorId: 'dec',
+      clienteNome: 'Bruna Scheffer', localTexto: 'Loja', endereco: Object.assign({}, ENDERECO_LOJA),
+      responsaveis: ['u_eber'], criadoPor: 'u_eber', obs: 'A cliente passa depois do trabalho.', obsConclusao: 'Escolheu o papel do lavabo.'
     })
   ]);
   emDiaPassado(P2, [
     (d) => agPassado({
-      id: 'a82', data: d, horaInicio: '09:00', horaFim: '10:00', tipoId: 't_medicao', setorId: 'cor',
-      clienteId: 'c8', responsaveis: ['u_eber'], veiculoId: null, criadoPor: 'u_eber',
-      obs: 'Medição da sala da cobertura para cortina motorizada.', obsConclusao: 'Vão de 6,20 m, pé-direito 3,10 m. Medidas na ficha.'
+      id: 'a63', data: d, quando: 'dia_todo', tipoLivre: 'Natal e medidas', setorId: 'dec',
+      clienteNome: 'Pousada Recanto das Ondas', localTexto: 'Perequê, Porto Belo',
+      veiculoId: 've5', responsaveis: CLEBI_NENA, criadoPor: 'u_cleibiane', obs: 'Medidas da recepção e do deck.', obsConclusao: 'Medidas tiradas, orçamento com a Rafaela.'
     }),
     (d) => agPassado({
-      id: 'a83', data: d, horaInicio: '09:00', horaFim: '10:30', tipoId: 't_entrega', setorId: 'ent',
-      clienteId: 'c1', responsaveis: ['u_cleibiane', 'u_joaomarcelo'], veiculoId: 've1', criadoPor: 'u_eber',
-      obs: 'Sofá da sala e mesa lateral.', obsConclusao: 'Entregue. Cliente assinou.'
+      id: 'a64', data: d, quando: 'hora', hora: '09:00', tipoId: 't_entrega', setorId: 'ent', origem: 'loja',
+      clienteId: 'c5', veiculoId: 've1', responsaveis: EDER_RYAN, equipeId: 'e1', criadoPor: 'u_ariane',
+      obs: 'Cadeiras da recepção, 8 unidades.', obsConclusao: 'Entregue na recepção, conferido com a secretária.'
     })
   ]);
   emDiaPassado(P3, [
     (d) => agPassado({
-      id: 'a84', data: d, horaInicio: '09:00', horaFim: '12:00', tipoId: 't_inst_cortinas', setorId: 'cor',
-      clienteNome: 'Pousada Recanto das Ondas', localTexto: 'Av. Vereador Manoel José dos Santos, 800, Bombas, Bombinhas', responsaveis: ['u_maria'], veiculoId: 've4', criadoPor: 'u_eber',
-      obs: 'Blackout de 4 quartos.', obsConclusao: 'Quatro quartos prontos. Faltou um comando, levo na montagem das camas.'
+      id: 'a65', data: d, quando: 'manha', tipoLivre: 'Instalar cortina', setorId: 'cor',
+      clienteNome: 'Vera Lúcia Hoffmann', localTexto: 'Ed. Farol da Barra, Barra Sul, Balneário Camboriú',
+      veiculoId: 've4', responsaveis: ['u_maria'], criadoPor: 'u_eber', obs: 'Cortina de linho da sala.', obsConclusao: 'Instalada. Ficou de voltar para passar.'
     }),
     (d) => agPassado({
-      id: 'a85', data: d, horaInicio: '14:00', horaFim: '15:30', tipoId: 't_entrega', setorId: 'ent',
-      clienteId: 'c5', responsaveis: ['u_ryan', 'u_daniela'], equipeId: 'e1', veiculoId: 've1', criadoPor: 'u_ariane',
-      obs: 'Cadeiras da recepção, 8 unidades.', obsConclusao: 'Entregue na recepção, conferido com a secretária.'
+      id: 'a66', data: d, quando: 'tarde', tipoLivre: 'Entrega de pinheiro de Natal', setorId: 'dec',
+      clienteNome: 'Escola Pequeno Príncipe', localTexto: 'Rua 280, 900, Andorinha, Itapema',
+      veiculoId: 've5', responsaveis: ['u_daniela', 'u_joaovitor'], criadoPor: 'u_daniela', obs: 'Pinheiro do pátio.', obsConclusao: 'Entregue e montado.'
     })
   ]);
   emDiaPassado(P4, [
     (d) => agPassado({
-      id: 'a86', data: d, horaInicio: '08:00', horaFim: '12:00', tipoId: 't_plantio', setorId: 'pai',
-      clienteId: 'c11', responsaveis: ['u_aquirony', 'u_vilson'], equipeId: 'e3', veiculoId: 've3', criadoPor: 'u_ariane',
-      obs: 'Jardineiras da fachada do escritório.', obsConclusao: 'Plantio concluído. Orientamos rega diária na primeira semana.'
+      id: 'a67', data: d, quando: 'hora', hora: '10:25', dur: 60, tipoLivre: 'Levar papéis', setorId: 'dec',
+      clienteNome: 'Cristiane Volpato', localTexto: 'Florianópolis',
+      veiculoId: 've5', responsaveis: ['u_ryan', 'u_maria'], criadoPor: 'u_ryan', obs: 'Amostras para a cliente aprovar.', obsConclusao: 'Amostras entregues.'
     }),
     (d) => agPassado({
-      id: 'a87', data: d, horaInicio: '14:00', horaFim: '16:00', tipoId: 't_montagem', setorId: 'mov',
-      clienteNome: 'Sr. Osmar Kretzer', localTexto: 'Rua 900, 210, Centro, Balneário Camboriú', responsaveis: ['u_marilene', 'u_anavitoria'], equipeId: 'e2', veiculoId: 've2', criadoPor: 'u_herti',
-      obs: 'Guarda-roupa 6 portas.',
+      id: 'a68', data: d, quando: 'hora', hora: '14:00', dur: 120, tipoLivre: 'Entrega e montagem de móveis', setorId: 'mov',
+      clienteNome: 'Sr. Osmar Kretzer', localTexto: 'Rua 900, 210, Centro, Balneário Camboriú',
+      veiculoId: 've1', responsaveis: EDER_RYAN, equipeId: 'e1', criadoPor: 'u_herti', obs: 'Guarda-roupa 6 portas.',
       motivo: { opcao: 'produto_defeito', texto: 'Faltou o kit de ferragens na caixa. Remarcar quando a fábrica mandar.' }
     })
   ]);
   emDiaPassado(P5, [
     (d) => agPassado({
-      id: 'a88', data: d, horaInicio: '10:00', horaFim: '11:00', tipoId: 't_assistencia', setorId: 'pos',
-      clienteId: 'c7', responsaveis: ['u_samuel'], veiculoId: null, criadoPor: 'u_lucimara',
-      obs: 'Gaveta do buffet emperrada.', obsConclusao: 'Corrediça trocada. Porta ainda raspa, precisa de nova visita.'
+      id: 'a69', data: d, quando: 'primeiro_horario', dur: 120, tipoLivre: 'Entrega de móveis', setorId: 'mov',
+      clienteNome: 'Henrique Bauer', localTexto: 'Rua 268, 120, casa 2, Meia Praia',
+      veiculoId: 've1', responsaveis: EDER_RYAN, equipeId: 'e1', criadoPor: 'u_herti', obs: 'Mesa de centro e tapete.', obsConclusao: 'Entregue. Cliente assinou.'
     }),
     (d) => agPassado({
-      id: 'a89', data: d, horaInicio: '08:00', horaFim: '11:00', tipoId: 't_inst_cortinas', setorId: 'cor',
-      clienteNome: 'Clínica Sorriso Itapema', localTexto: 'Rua 244, 300, sala 2, Meia Praia', responsaveis: ['u_eber'], veiculoId: 've3', criadoPor: 'u_eber',
-      obs: 'Persianas da recepção e dos dois consultórios.', obsConclusao: 'Instaladas e testadas. Cliente aprovou.'
+      id: 'a70', data: d, quando: 'tarde', tipoLivre: 'Floreira e vasos', setorId: 'pai',
+      clienteNome: 'Residencial Jardins do Atlântico', localTexto: 'Rua 250, 400, Meia Praia',
+      veiculoId: 've4', responsaveis: JARDIM, equipeId: 'e3', criadoPor: 'u_ariane', obs: 'Floreiras da portaria.', obsConclusao: 'Plantio feito, rega orientada ao zelador.'
     })
   ]);
 
-  const novos = novosHoje.concat(futuros, passados);
-  agendamentos.push(...novos);
+  agendamentos.push(...futuros, ...passados);
   const agPorId = (id) => agendamentos.find((a) => a.id === id);
   const nomeServicoAg = (a) => (tipoPorId(a.tipoId) || {}).nome || a.tipoLivre || 'Serviço';
   const nomeClienteAg = (a) => (a.clienteId ? clientePorId(a.clienteId).nome : a.clienteNome) || '';
-  const ROTULO_PERIODO = { manha: 'manhã', tarde: 'tarde', dia: 'dia todo' };
-  const rotuloAg = (a) => [nomeServicoAg(a), nomeClienteAg(a), util.fmtData(a.data).slice(0, 5) + ' ' + (a.horaAproximada ? ROTULO_PERIODO[a.periodo] || a.horaInicio : a.horaInicio)].filter(Boolean).join(', ');
+  const rotuloAg = (a) => [nomeServicoAg(a), nomeClienteAg(a), textoDaData(a)].filter(Boolean).join(', ');
   const acaoCriacao = (a) => (a.origem === 'whatsapp' ? 'registro_colado' : a.origem === 'app' ? 'registro_rapido' : 'servico_criado');
 
-  /* ---- Presenças do dia (DIRECAO-3 2.3 e lote 1, item 8): cinco que imitam as capturas do grupo. Duas no galpão
-     (Lenilza 08:28 e Marilene 08:38, as duas lidas do grupo), uma na loja (João Marcelo 08:49, "Em loja"), uma na rua
-     (Cleibiane, marcada no app) e uma de folga (Maria, marcada no app). Um documento por pessoa por dia, com o primeiro
-     passo no histórico. `servico` nunca é gravado: quem está em serviço (Ryan e Daniela, no a1) é derivado. ---- */
+  /* ---- Presenças do dia (DIRECAO-3 2.3 e lote 1, item 8), no formato das capturas de setembro: duas no galpão
+     (Lenilza 08:28 e Marilene 08:38, as duas lidas do grupo), uma na loja (João Marcelo 08:49, "Em loja") e uma na rua
+     (Cleibiane, marcada no app). Um documento por pessoa por dia, com o primeiro passo no histórico. `servico` nunca é
+     gravado: quem está em serviço (Éder e Ryan, no a1) é derivado. Em dezembro o grupo quase parou de avisar onde está
+     (GRUPO-DEZ-2026 1.1); as presenças ficam no seed para a linha "Onde estou" e o quadro terem o que mostrar. ---- */
   const presenca = (id, userId, lugar, desde, origem, mensagemOriginal) => {
     const ts = util.msDe(dH, desde);
     return Object.assign({
@@ -1036,19 +1024,18 @@ export function gerarSeed(hoje, agoraMin) {
     presenca('pr2', 'u_marilene', 'galpao', '08:38', 'whatsapp', 'Bom dia  galpão'),
     presenca('pr3', 'u_joaomarcelo', 'loja', '08:49', 'whatsapp', 'Em loja'),
     presenca('pr4', 'u_cleibiane', 'rua', '08:53', 'app', ''),
-    presenca('pr5', 'u_maria', 'folga', '08:05', 'app', ''),
-    /* Rodada 5: a maioria das pessoas de campo avisa onde está. Ficam sem aviso, de propósito, Herti e Samuel, para o
-       quadro da Monica mostrar a cobrança (Eber não serve: criou o a1, e quem cria registro conta como avisado).
-       Ryan e Daniela avisaram galpão, mas o quadro mostra os dois em serviço (a1). */
+    /* A maioria das pessoas de campo avisa onde está. Quem tem serviço hoje aparece em serviço na hora dele, e o
+       check-in volta a valer quando o serviço termina. O Luan, que acabou de entrar, não tem registro nem presença
+       hoje: é o "sem aviso" do quadro. */
     presenca('pr6', 'u_ryan', 'galpao', '07:35', 'app', ''),
     presenca('pr7', 'u_daniela', 'galpao', '07:40', 'whatsapp', 'Galpão'),
     presenca('pr8', 'u_vilson', 'galpao', '07:45', 'app', ''),
-    presenca('pr9', 'u_aquirony', 'rua', '07:50', 'whatsapp', 'Bom dia, saindo pro jardim da Dona Marlene'),
+    presenca('pr9', 'u_aquirony', 'rua', '07:50', 'whatsapp', 'Bom dia, saindo para a parede verde'),
     presenca('pr10', 'u_eber', 'loja', '08:10', 'app', ''),
     presenca('pr11', 'u_anavitoria', 'galpao', '08:20', 'app', ''),
-    /* Rodada 6: João Vitor entrou na equipe e avisa galpão, para Herti e Samuel continuarem os únicos sem aviso. */
     presenca('pr12', 'u_joaovitor', 'galpao', '07:55', 'app', '')
-  ];
+    /* Só o que já aconteceu: seed gerado antes das 08:00, ou num dia fechado, não nasce com check-in do futuro. */
+  ].filter((p) => hojeAberto && p.criadoEm <= agoraMs);
   const usuarioPorId = (id) => usuarios.find((u) => u.id === id);
   const ROTULO_LUGAR = { loja: 'Na loja', galpao: 'No galpão', rua: 'Na rua', folga: 'Folga', outro: 'Outro lugar' };
 
@@ -1082,50 +1069,47 @@ export function gerarSeed(hoje, agoraMin) {
   }, base(agoraMs));
 
   /* ---- Notificações ---- */
-  const a4 = agPorId('a4');
-  const a9 = agPorId('a9');
-  const a15 = agPorId('a15');
-  const notif = (id, campos) => Object.assign({ id, lidaPor: [], acoes: [] }, campos, base(campos.ts));
-  const notificacoes = [
-    notif('n1', {
-      tipo: 'conflito', titulo: 'Liberação pedida',
-      texto: 'Herti pediu liberação para Visita técnica, Roberto Siqueira, ' + util.fmtDataMedia(a4.data) + ', 09:00 às 12:00: ' + a4.liberacao.texto,
-      ts: min(2500), para: GESTORES.slice(), link: '#/servico/a4', acoes: [{ rotulo: 'Abrir serviço', rota: '#/servico/a4' }]
-    }),
-    notif('n2', {
-      tipo: 'status', titulo: 'Não realizado',
-      texto: 'Entrega, Gilberto Nascimento, ' + util.fmtDataMedia(a9.data) + ', 14:00. Cliente ausente: ' + a9.motivoNaoRealizado.texto,
-      ts: a9.motivoNaoRealizado.quando, para: GESTORES.concat('u_eber'), link: '#/servico/a9'
-    }),
-    notif('n3', {
-      tipo: 'agenda', titulo: 'Novo serviço: Entrega de flores, ' + util.DIAS_ABR[util.diaSemana(a15.data)],
-      texto: 'Simone Carvalho, ' + util.fmtDataMedia(a15.data) + ', 14:00 às 15:30, Fiorino.',
-      ts: a15.criadoEm, para: ['u_ryan', 'u_daniela'], link: '#/servico/a15'
-    })
-  ];
-
-  /* Rodada 5: as notificações que as regras teriam disparado nos registros novos, com o mesmo texto de
-     regras.mudarStatus (gestores mais quem criou; cancelamento também para quem ia). Só o que já aconteceu. */
-  const primeiroNomeDe = (id) => util.nomeCurto((usuarioPorId(id) || { nome: id }).nome);
+  const notif = (id, campos) => Object.assign({ id, lidaPor: [], acoes: [], servicoId: null, pedeCiente: false }, campos, base(campos.ts));
   const destinatariosDe = (a) => util.unicos(GESTORES.concat(a.criadoPor));
-  let seqNotif = 3;
+  let seqNotif = 0;
   const notifAg = (a, campos) => notif('n' + (++seqNotif), Object.assign({ link: '#/servico/' + a.id }, campos));
+
+  /* As notificações que as regras teriam disparado, com o mesmo texto de regras.aplicarStatusSimples (gestores mais
+     quem criou; cancelamento e reagendamento também para quem ia). Só o que já aconteceu. */
   const notifDeEstado = (a) => {
     const lider = a.responsaveis[0] || a.criadoPor;
     const texto = rotuloAg(a);
-    if (a.status === 'concluido' && a.data === dH) return notifAg(a, { tipo: 'status', titulo: 'Serviço concluído', texto: primeiroNomeDe(lider) + ' concluiu ' + texto, ts: a.concluidoEm, para: destinatariosDe(a) });
-    if (a.status === 'em_andamento' && a.data === dH) return notifAg(a, { tipo: 'status', titulo: 'Serviço iniciado', texto: primeiroNomeDe(lider) + ' começou ' + texto, ts: a.alteradoEm, para: destinatariosDe(a) });
+    if (a.status === 'concluido' && a.data === dH) return notifAg(a, { tipo: 'status', titulo: 'Serviço concluído', texto: nomeCurtoDe(lider) + ' concluiu ' + texto, ts: a.concluidoEm, para: destinatariosDe(a) });
+    if (a.status === 'em_andamento' && (a.data === dH || a.data === dHm1)) return notifAg(a, { tipo: 'status', titulo: 'Serviço iniciado', texto: nomeCurtoDe(lider) + ' começou ' + texto, ts: a.alteradoEm, para: destinatariosDe(a) });
     if (a.status === 'nao_realizado') return notifAg(a, { tipo: 'status', titulo: 'Não realizado', texto: texto + '. ' + ROTULO_MOTIVO[a.motivoNaoRealizado.opcao] + ': ' + a.motivoNaoRealizado.texto, ts: a.motivoNaoRealizado.quando, para: destinatariosDe(a) });
     if (a.status === 'cancelado') return notifAg(a, { tipo: 'agenda', titulo: 'Serviço cancelado', texto, ts: a.motivoCancelamento.quando, para: util.unicos(a.responsaveis.concat(destinatariosDe(a))) });
     if (a.status === 'reagendado') return notifAg(a, { tipo: 'agenda', titulo: 'Serviço reagendado', texto: texto + '. ' + ROTULO_MOTIVO[a.reagendamentos[0].motivo.opcao], ts: a.reagendamentos[0].quando, para: util.unicos(a.responsaveis.concat(destinatariosDe(a))) });
     return null;
   };
-  const derivadosDoSeedOriginal = [agPorId('a16'), agPorId('a2')];
-  for (const a of novos.concat(derivadosDoSeedOriginal)) { const n = notifDeEstado(a); if (n) notificacoes.push(n); }
-  const a50 = agPorId('a50');
-  const a53 = agPorId('a53');
-  if (a50) notificacoes.push(notifAg(a50, { tipo: 'agenda', titulo: 'Novo serviço: Troca do motor, ' + util.DIAS_ABR[util.diaSemana(a50.data)], texto: 'Samuel registrou: ' + rotuloAg(a50) + ', Fiorino, com você.', ts: a50.criadoEm, para: ['u_ryan'] }));
-  if (a53) notificacoes.push(notifAg(a53, { tipo: 'agenda', titulo: 'Novo serviço: Instalação de cortinas, ' + util.DIAS_ABR[util.diaSemana(a53.data)], texto: rotuloAg(a53) + ', Strada. Aguarda confirmação.', ts: a53.criadoEm, para: ['u_maria'] }));
+
+  /* O aviso de equipe da rodada de dezembro (dados.avisarEquipe): quem foi marcado e não é quem criou recebe "Serviço
+     para você", com `pedeCiente`. Quem já deu ciente nasce com o aviso lido; os outros ficam com ele por ler. */
+  const carroAg = (a) => {
+    const v = veiculos.find((x) => x.id === (a.carona ? a.carona.veiculoId : a.veiculoId));
+    if (!v) return '';
+    return a.carona ? 'carona ' + (/^\d/.test(v.apelido) || /a$/i.test(v.apelido) ? 'na' : 'no') + ' ' + v.apelido : v.apelido;
+  };
+  const notifDeEquipe = (a) => {
+    if (!STATUS_ATIVOS_SEED.includes(a.status) || a.data < dHm1) return null;
+    const para = a.responsaveis.filter((id) => id !== a.criadoPor);
+    if (!para.length) return null;
+    const deram = a.cientes.map((c) => c.usuarioId);
+    return notifAg(a, {
+      tipo: 'agenda', titulo: 'Serviço para você',
+      texto: nomeCurtoDe(a.criadoPor) + ' marcou você: ' + [rotuloAg(a), carroAg(a)].filter(Boolean).join(', ') + '. Toque em Ciente.',
+      ts: a.criadoEm, para, lidaPor: para.filter((id) => deram.includes(id)),
+      acoes: [{ rotulo: 'Abrir serviço', rota: '#/servico/' + a.id }], servicoId: a.id, pedeCiente: true
+    });
+  };
+  const notificacoes = [];
+  for (const a of agendamentos) {
+    for (const n of [notifDeEquipe(a), notifDeEstado(a)]) if (n) notificacoes.push(n);
+  }
   notificacoes.sort((x, y) => y.ts - x.ts);
 
   /* ---- Auditoria ---- */
@@ -1138,24 +1122,15 @@ export function gerarSeed(hoje, agoraMin) {
   }, base(campos.ts));
   const logAg = (a, acao, extras = {}) => log(Object.assign({ ts: a.criadoEm, userId: a.criadoPor, acao, entidadeId: a.id, rotulo: rotuloAg(a), setorId: a.setorId }, extras));
 
-  const a1 = agPorId('a1');
-  const a8 = agPorId('a8');
-  const a14 = agPorId('a14');
-  const a18 = agPorId('a18');
-  const a19 = agPorId('a19');
-  const a21 = agPorId('a21');
-  const a23 = agPorId('a23');
-
-  /* Rodada 5: os passos de status que os registros novos já deram, no formato que regras.mudarStatus audita. */
+  /* Os passos de status que cada registro já deu, no formato que regras.aplicarStatusSimples audita. */
   const campoStatus = (antes, depois) => [{ campo: 'status', rotulo: 'Status', antes, depois }];
   const logsDeEstado = (a) => {
     const lider = a.responsaveis[0] || a.criadoPor;
     const iniMs = util.msDe(a.data, a.horaInicio);
     const lista = [];
-    if (a.status === 'a_caminho') lista.push(logAg(a, 'status_alterado', { ts: a.alteradoEm, userId: lider, campos: campoStatus('Confirmado', 'A caminho') }));
     if (a.status === 'em_andamento') lista.push(logAg(a, 'status_alterado', { ts: a.alteradoEm, userId: lider, campos: campoStatus('Confirmado', 'Em andamento') }));
     if (a.status === 'concluido') {
-      lista.push(logAg(a, 'status_alterado', { ts: iniMs + 3 * MS_MIN, userId: lider, campos: campoStatus('Confirmado', 'Em andamento') }));
+      lista.push(logAg(a, 'status_alterado', { ts: Math.min(iniMs + 3 * MS_MIN, a.concluidoEm - MS_MIN), userId: lider, campos: campoStatus('Confirmado', 'Em andamento') }));
       lista.push(logAg(a, 'servico_concluido', { ts: a.concluidoEm, userId: lider, motivo: a.obsConclusao }));
     }
     if (a.status === 'nao_realizado') lista.push(logAg(a, 'servico_nao_realizado', { ts: a.motivoNaoRealizado.quando, userId: a.motivoNaoRealizado.por, motivo: ROTULO_MOTIVO[a.motivoNaoRealizado.opcao] + ': ' + a.motivoNaoRealizado.texto }));
@@ -1169,31 +1144,21 @@ export function gerarSeed(hoje, agoraMin) {
     }
     return lista;
   };
+  /* Cada ciente dado é um registro de auditoria, como regras.marcarCiente grava. */
+  const logsDeCiente = (a) => a.cientes.map((c) => logAg(a, 'ciente_marcado', { ts: c.quando, userId: c.usuarioId, rotulo: nomeCurtoDe(c.usuarioId) + ' ciente de ' + rotuloAg(a) }));
 
-  const auditoria = agendamentos.map((a) => logAg(a, acaoCriacao(a))).concat(novos.concat(derivadosDoSeedOriginal).flatMap(logsDeEstado), [
-    logAg(a1, 'status_alterado', { ts: util.msDe(a1.data, a1.horaInicio), userId: 'u_ryan', campos: [{ campo: 'status', rotulo: 'Status', antes: 'Confirmado', depois: 'Em andamento' }] }),
-    logAg(a21, 'status_alterado', { ts: a21.alteradoEm, userId: 'u_eder', campos: [{ campo: 'status', rotulo: 'Status', antes: 'Confirmado', depois: 'Em andamento' }] }),
-    logAg(a23, 'servico_nao_realizado', { ts: a23.motivoNaoRealizado.quando, userId: 'u_daniela', motivo: 'Cliente ausente: ' + a23.motivoNaoRealizado.texto }),
-    logAg(a8, 'servico_concluido', { ts: a8.concluidoEm, userId: 'u_ryan', motivo: a8.obsConclusao }),
-    logAg(a14, 'servico_concluido', { ts: a14.concluidoEm, userId: 'u_daniela' }),
-    logAg(a9, 'servico_nao_realizado', { ts: a9.motivoNaoRealizado.quando, userId: 'u_ryan', motivo: 'Cliente ausente: ' + a9.motivoNaoRealizado.texto }),
-    logAg(a19, 'servico_cancelado', { ts: a19.motivoCancelamento.quando, userId: 'u_eber', motivo: 'Venda cancelada: ' + a19.motivoCancelamento.texto }),
-    logAg(a18, 'servico_reagendado', {
-      ts: a18.reagendamentos[0].quando, userId: 'u_lucimara', motivo: 'Cliente pediu',
-      campos: [{ campo: 'data', rotulo: 'Data', antes: util.fmtData(a18.reagendamentos[0].de.data).slice(0, 5), depois: util.fmtData(a18.data).slice(0, 5) }]
-    }),
-    logAg(a4, 'liberacao_pedida', { ts: a4.liberacao.pedidoEm, userId: 'u_herti', motivo: a4.liberacao.texto }),
+  const auditoria = agendamentos.map((a) => logAg(a, acaoCriacao(a))).concat(agendamentos.flatMap(logsDeEstado), agendamentos.flatMap(logsDeCiente), [
     ...presencas.map((p) => log({
       ts: p.criadoEm, userId: p.userId, acao: 'presenca_marcada', entidade: 'presenca', entidadeId: p.id,
       rotulo: usuarioPorId(p.userId).nome + ', ' + ROTULO_LUGAR[p.lugar] + ', desde ' + p.desde,
       campos: [{ campo: 'lugar', rotulo: 'Lugar', antes: '', depois: ROTULO_LUGAR[p.lugar] }]
     })),
-    log({ ts: indisponibilidades[0].criadoEm, userId: 'u_ariane', acao: 'indisponibilidade_criada', entidade: 'indisponibilidade', entidadeId: 'i1', rotulo: 'Baú, ' + util.fmtData(H(4)).slice(0, 5) + ', dia inteiro: revisão', motivo: indisponibilidades[0].detalhe }),
-    log({ ts: indisponibilidades[1].criadoEm, userId: 'u_monica', acao: 'indisponibilidade_criada', entidade: 'indisponibilidade', entidadeId: 'i2', rotulo: 'Saveiro, ' + util.fmtData(H(8)).slice(0, 5) + ', dia inteiro: oficina', motivo: indisponibilidades[1].detalhe }),
+    log({ ts: indisponibilidades[0].criadoEm, userId: 'u_ariane', acao: 'indisponibilidade_criada', entidade: 'indisponibilidade', entidadeId: 'i1', rotulo: '02, ' + util.fmtData(H(4)).slice(0, 5) + ', dia inteiro: revisão', motivo: indisponibilidades[0].detalhe }),
+    log({ ts: indisponibilidades[1].criadoEm, userId: 'u_monica', acao: 'indisponibilidade_criada', entidade: 'indisponibilidade', entidadeId: 'i2', rotulo: 'Ônix, ' + util.fmtData(H(8)).slice(0, 5) + ', dia inteiro: oficina', motivo: indisponibilidades[1].detalhe }),
     log({ ts: min(5), userId: 'u_monica', acao: 'login', entidade: 'sessao', entidadeId: 'u_monica', rotulo: 'Monica' })
   ]).sort((x, y) => y.ts - x.ts || y.id.localeCompare(x.id));
 
-  const meta = Object.assign({ id: 'meta', versaoEsquema: 5, versaoSeed: 6, seedCriadoEm: agoraMs, seedHoje: hoje }, base(agoraMs));
+  const meta = Object.assign({ id: 'meta', versaoEsquema: 6, versaoSeed: 7, seedCriadoEm: agoraMs, seedHoje: hoje }, base(agoraMs));
 
   return {
     usuarios, senhas, clientes, tipos, equipes, veiculos, indisponibilidades, agendamentos,

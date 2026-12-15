@@ -25,6 +25,13 @@
    #/registrar, a única porta de criação (3.6), inclusive para o perfil campo,
    que ganhou criarServico: 'proprios'.
 
+   Rodada de 15/12/2026 (docs/redesign/GRUPO-DEZ-2026.md, seção 5): o botão
+   primário passou a se chamar "Agendar", que é a palavra do grupo (AGENDAMENTO
+   DE SERVIÇO), e entrou na barra inferior do celular como botão central em
+   destaque, no lugar do botão flutuante; nasceu o destino Carros (#/carros),
+   o dia de cada carro, na barra inferior e na lateral. O Calendário saiu da
+   barra inferior e continua na lateral do desktop e na tela Conta.
+
    Convenções internas deste módulo:
    - Ações próprias da casca usam data-acao com prefixo "ui:" (ui:voltar,
      ui:notificacoes, ui:nav, ui:registrar, ui:agendar, ui:fechar-sheet,
@@ -763,8 +770,11 @@ function chaveNavDe(rota) {
   const r = String(rota || '');
   /* Hoje ocupou o lugar de Meu dia (DIRECAO-2 4.6): #/meu-dia ainda responde, redirecionando, e marca o mesmo item. */
   if (r.startsWith('#/hoje') || r.startsWith('#/meu-dia')) return 'hoje';
+  if (r.startsWith('#/carros')) return 'carros';
+  /* Criar e editar serviço marcam o botão Agendar, que no celular mora na barra inferior. Vem antes de
+     "#/servico", senão #/servico/novo marcaria Serviços. */
+  if (r.startsWith('#/registrar') || r.startsWith('#/agendar') || r.startsWith('#/servico/novo')) return 'agendar';
   if (r.startsWith('#/servicos') || r.startsWith('#/servico')) return 'servicos';
-  /* #/registrar não marca item nenhum: ele é o botão primário, não um destino da lista. */
   /* A lista antiga da agenda continua marcando Serviços, que é onde ela virou tela própria. */
   if (r.startsWith('#/agenda/lista')) return 'servicos';
   if (r.startsWith('#/agenda/') || r === '#/agenda') return 'agenda';
@@ -965,6 +975,8 @@ const ITENS_NAV = {
   hoje: { rotulo: 'Hoje', icone: 'casa', rota: '#/hoje', alternativa: '#/meu-dia' },
   servicos: { rotulo: 'Serviços agendados', curto: 'Serviços', icone: 'lista', rota: '#/servicos/proximos', alternativa: () => '#/agenda/lista/' + util.hojeISO() },
   agenda: { rotulo: 'Calendário', icone: 'calendario', rota: '#/agenda' },
+  /* O dia de cada carro (GRUPO-DEZ-2026, seção 5, item 3). O recuo é a visão Recursos por veículo, que já existia. */
+  carros: { rotulo: 'Carros', icone: 'carro', rota: '#/carros', alternativa: () => '#/agenda/recursos/' + util.hojeISO() + '/veiculos' },
   disponibilidade: { rotulo: 'Disponibilidade', icone: 'relogio', rota: '#/disponibilidade', alternativa: () => '#/cadastros/horarios' },
   tipos: { rotulo: 'Tipos de serviço', icone: 'prancheta', rota: '#/cadastros/tipos' },
   recursos: { rotulo: 'Recursos', icone: 'caminhao', rota: '#/recursos' },
@@ -991,10 +1003,28 @@ function resolverDestino(rota, alternativa) {
   return alt && rotaRegistrada(alt) ? alt : rota;
 }
 
-/** Destino do "Registrar": #/registrar quando existir, senão o formulário avançado. @returns {string} */
+/** Destino do "Agendar" (rota #/registrar): quando existir, senão o formulário avançado. @returns {string} */
 export function rotaRegistrar() {
   return resolverDestino(DESTINO_REGISTRAR.rota, DESTINO_REGISTRAR.alternativa);
 }
+
+/**
+ * O que o botão Agendar leva da tela em que a pessoa está: a data, quando ela olha um dia que não é hoje em Carros
+ * ou no Calendário. Em hoje não leva nada, para a tela de agendar decidir o padrão dela (Amanhã depois das 15h).
+ * Dia passado também não: ninguém agenda para ontem.
+ * @returns {{data?:string}}
+ */
+function contextoDeAgendar() {
+  const atual = estadoBase && camadaAberta ? estadoBase : estadoRota;
+  if (!atual || !atual.params) return {};
+  const rota = String(atual.rota || '');
+  if (!rota.startsWith('#/carros') && !rota.startsWith('#/agenda/')) return {};
+  const data = atual.params.data;
+  return util.dataValida(data) && data > util.hojeISO() ? { data } : {};
+}
+
+/** Rótulo único do botão primário, da barra inferior, da lateral e do atalho N. */
+const ROTULO_AGENDAR = 'Agendar';
 
 /** Apelido de rotaRegistrar, mantido para quem já chamava por este nome. @returns {string} */
 export function rotaAgendar() {
@@ -1026,16 +1056,29 @@ function itemNavHTML(chave, opcoes = {}) {
 
 const ehPerfilCampo = (usuario) => !!usuario && usuario.perfil === 'campo';
 
-/** Quatro destinos na barra inferior (DIRECAO-2 8.2); o perfil campo fica com três. */
-function itensPrincipais(usuario) {
-  if (ehPerfilCampo(usuario)) return ['hoje', 'servicos', 'conta'];
-  return ['hoje', 'servicos', 'agenda', 'conta'];
+/**
+ * O botão Agendar da barra inferior: o único com fundo cheio, no meio, entre Hoje e Carros. Não é destino, é a ação
+ * principal do app, e por isso tem desenho próprio (css/hoje.css, bloco da navegação) e não leva badge.
+ */
+function botaoAgendarNavHTML() {
+  return '<button type="button" class="nav-item nav-agendar" data-acao="ui:agendar" data-chave="agendar" aria-label="Agendar serviço">' +
+    '<span class="nav-agendar-marca" aria-hidden="true">' + icone('mais', 22) + '</span>' +
+    '<span class="nav-rotulo">' + esc(ROTULO_AGENDAR) + '</span></button>';
 }
 
-/** Itens da barra lateral, na ordem da seção 8.2; Conta mora no rodapé dela. */
+/**
+ * A barra inferior (GRUPO-DEZ-2026, seção 5): Hoje, Agendar, Carros, Serviços, Conta. Os quatro destinos valem para
+ * todo perfil, inclusive o campo, que é quem mais precisa saber onde o carro vai estar; o Agendar entra para quem
+ * pode criar serviço. Medido em 360 px: cinco colunas de 68 px, e o rótulo mais largo ("Serviços", 13 px) pede 56.
+ */
+function itensPrincipais(usuario) {
+  return ['hoje', 'carros', 'servicos', 'conta'];
+}
+
+/** Itens da barra lateral: os mesmos destinos da barra inferior, mais o Calendário e os cadastros; Conta mora no rodapé dela. */
 function itensLaterais(usuario) {
-  if (ehPerfilCampo(usuario)) return ['hoje', 'servicos'];
-  const lista = ['hoje', 'servicos', 'agenda'];
+  if (ehPerfilCampo(usuario)) return ['hoje', 'carros', 'servicos'];
+  const lista = ['hoje', 'carros', 'servicos', 'agenda'];
   if (dados.pode('cadastros', usuario)) lista.push('disponibilidade', 'tipos');
   if (dados.pode('verRecursos', usuario)) lista.push('recursos');
   return lista;
@@ -1069,16 +1112,21 @@ export function montarNav(usuario) {
     if (lateral) { lateral.innerHTML = ''; lateral.hidden = true; }
     return;
   }
+  const podeAgendar = !!dados.pode('criarServico', usuario);
   if (inferior) {
-    inferior.innerHTML = itensPrincipais(usuario).map((chave) => itemNavHTML(chave, { curto: true })).join('');
+    const itens = itensPrincipais(usuario).map((chave) => itemNavHTML(chave, { curto: true }));
+    /* O Agendar fica no meio de cinco: depois de Hoje, antes de Carros. Sem ele a barra tem quatro destinos iguais. */
+    if (podeAgendar) itens.splice(1, 0, botaoAgendarNavHTML());
+    inferior.innerHTML = itens.join('');
+    inferior.setAttribute('data-itens', String(itens.length));
     inferior.hidden = false;
   }
   if (lateral) {
     lateral.innerHTML =
       '<div class="nav-topo">' + logoMarca(48, 'logo-pequeno') + '</div>' +
-      (dados.pode('criarServico', usuario)
-        ? '<div class="nav-novo"><button type="button" class="btn btn-primario" data-acao="ui:registrar" title="Registrar (N)">' +
-          icone('mais', 20) + '<span class="nav-rotulo">Registrar</span></button></div>'
+      (podeAgendar
+        ? '<div class="nav-novo"><button type="button" class="btn btn-primario" data-acao="ui:agendar" title="Agendar serviço (N)">' +
+          icone('mais', 20) + '<span class="nav-rotulo">' + esc(ROTULO_AGENDAR) + '</span></button></div>'
         : '') +
       '<div class="nav-grupo">' + itensLaterais(usuario).map((chave) => itemNavHTML(chave)).join('') + '</div>' +
       '<div class="nav-separador" role="separator"></div>' +
@@ -1086,8 +1134,8 @@ export function montarNav(usuario) {
       rodapeLateralHTML(usuario);
     lateral.hidden = false;
   }
-  /* O atalho N (Registrar) vale em qualquer tela para quem pode criar, inclusive o perfil campo (DIRECAO-2 8.2). */
-  if (dados.pode('criarServico', usuario)) atalhos.registrar({ N: { descricao: 'Registrar serviço', acao: () => irPara(rotaRegistrar()) } });
+  /* O atalho N (Agendar) vale em qualquer tela para quem pode criar, inclusive o perfil campo (DIRECAO-2 8.2). */
+  if (podeAgendar) atalhos.registrar({ N: { descricao: 'Agendar serviço', acao: () => irPara(rotaRegistrar() + montarQuery(contextoDeAgendar())) } });
   else atalhos.remover(['N']);
   marcarNavAtual();
   atualizarBadges();
@@ -1150,8 +1198,8 @@ export function montarFab(opcoes) {
   if (!camada) return;
   const op = opcoes || {};
   fabAoClicar = typeof op.aoClicar === 'function' ? op.aoClicar : null;
-  camada.innerHTML = '<button type="button" class="fab" data-acao="ui:fab" aria-label="' + esc(op.rotulo || 'Novo serviço') + '" title="' + esc(op.rotulo || 'Novo serviço') + '">' +
-    icone(op.icone || 'mais', 24) + '<span class="fab-rotulo">' + esc(op.rotulo || 'Novo serviço') + '</span></button>';
+  camada.innerHTML = '<button type="button" class="fab" data-acao="ui:fab" aria-label="' + esc(op.rotulo || 'Agendar serviço') + '" title="' + esc(op.rotulo || 'Agendar serviço') + '">' +
+    icone(op.icone || 'mais', 24) + '<span class="fab-rotulo">' + esc(op.rotulo || 'Agendar serviço') + '</span></button>';
 }
 
 /** Remove o FAB. */
@@ -1199,13 +1247,14 @@ export function chip(texto, cls = '', iconeNome = '') {
   return '<span class="chip' + (cls ? ' ' + esc(cls) : '') + '">' + (iconeNome ? icone(iconeNome, 16) : '') + '<span>' + esc(texto) + '</span></span>';
 }
 
-/** Chip de status ou de atraso. @param {string} status @param {{atraso?:{minutos:number, tipo:string}|null}} [opcoes] @returns {string} */
+/** Chip de status ou de atraso. `simples` troca o rótulo interno pelo do grupo (dados.rotuloSimples). @param {string} status @param {{atraso?:{minutos:number, tipo:string}|null, simples?:boolean}} [opcoes] @returns {string} */
 export function chipStatus(status, opcoes = {}) {
   if (opcoes.atraso && opcoes.atraso.minutos > 0) {
     return '<span class="chip chip-status status-atrasado">' + icone('alerta', 16) + '<span>Atrasado ' + util.fmtDuracao(opcoes.atraso.minutos) + '</span></span>';
   }
   const s = dados.STATUS[status] || dados.STATUS.aguardando_conf;
-  return '<span class="chip chip-status ' + esc(s.classe) + '">' + icone(s.icone, 16) + '<span>' + esc(s.rotulo) + '</span></span>';
+  const rotulo = opcoes.simples ? dados.rotuloSimples(status) : s.rotulo;
+  return '<span class="chip chip-status ' + esc(s.classe) + '">' + icone(s.icone, 16) + '<span>' + esc(rotulo) + '</span></span>';
 }
 
 /** @param {string} setorId @returns {string} */
@@ -1635,7 +1684,7 @@ function acaoGlobal(acao, el, ev) {
     }
     case 'ui:registrar':
     case 'ui:agendar':
-      irPara(rotaRegistrar());
+      irPara(rotaRegistrar() + montarQuery(contextoDeAgendar()));
       break;
     case 'ui:novo-servico':
       irPara('#/servico/novo');

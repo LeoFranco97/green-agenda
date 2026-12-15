@@ -531,18 +531,15 @@ button.feed-status::after {
 /* Duas coisas só entram aqui; o resto do lote mora em css/quadro.css, com os
    prefixos quadro- e onde-.
 
-   1. A faixa "Onde estou" é a primeira coisa das três vistas de Hoje (2.5).
-   No feed ela vem antes da linha de resumo, e precisa do mesmo intervalo que
-   separa os outros blocos, senão ela cola no "Quinta-feira, 24 de setembro".
+   1. A faixa "Onde estou" era a primeira coisa das três vistas de Hoje (2.5).
+   Em 15/12/2026 ela virou uma linha no fim do bloco de resumo (.hoje-topo, no
+   fim deste arquivo), e a regra de intervalo que morava aqui saiu com ela.
 
    2. O segmento passou de duas opções para três (3.1). Medido em 375 px: com
    os 14 px de recuo de cada opção, "Quadro", "Por hora" e "Por pessoa" somam
    mais do que a coluna, e a pílula estourava para fora da tela. No celular o
    recuo cai para 10 px, o desenho continua com 26 px de altura e o alvo de
    toque continua nos 44 px, que vêm da área invisível do ::after. */
-.feed > .onde {
-  margin-bottom: var(--e4);
-}
 .feed-segmento {
   max-width: 100%;
 }
@@ -550,5 +547,309 @@ button.feed-status::after {
 @media (max-width: 719px) {
   .feed-segmento-opcao {
     padding: 0 10px;
+  }
+}
+
+/* ==================================================================
+   Rodada de 15/12/2026 (docs/redesign/GRUPO-DEZ-2026.md, seção 5)
+   ================================================================== */
+
+/* O que entra aqui: a linha de carro e equipe do cartão de serviço, com o
+   sinal de ciente; o botão "Ciente"; as duas faixas do topo (prefixo hoje-);
+   e o botão Agendar da barra inferior, que src/ui.js monta para todas as
+   telas. A linha "Onde estou" tem prefixo onde- e mora em css/quadro.css. */
+
+/* ---- O topo: resumo e, no fim dele, a linha "Onde estou" ---- */
+
+.hoje-topo {
+  margin-bottom: var(--e3);
+}
+.hoje-topo .dia-resumo {
+  margin-bottom: 0;
+}
+/* Os cinco botões de lugar só existem depois do toque em "Trocar". */
+.hoje-topo > .onde {
+  margin: var(--e2) 0 0;
+}
+
+/* ---- O cartão: carro com a posição na rota e equipe com ciente ---- */
+
+/* A quarta linha do cartão. Ela quebra em vez de cortar: o nome de quem vai é
+   justamente o que a pessoa procura, e "Eder, Ry..." não serve a ninguém. */
+.feed-item-rota {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px var(--e3);
+  margin-top: var(--e1);
+  font-size: var(--t-13);
+  line-height: 1.4;
+  color: var(--texto-2);
+  font-variant-numeric: tabular-nums;
+}
+.feed-item-rota .feed-item-carro {
+  display: inline-flex;
+  align-items: center;
+  white-space: nowrap;
+}
+.feed-item-equipe {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px var(--e2);
+  min-width: 0;
+}
+.feed-item-equipe > .icone {
+  flex: none;
+  color: var(--texto-3);
+}
+.feed-pessoa {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  white-space: nowrap;
+}
+/* O sinal de ciente: o visto verde na frente do nome, e o nome em texto cheio.
+   Quem ainda não viu fica em --texto-2, sem sinal. Dois canais, cor e forma. */
+.feed-pessoa[data-ciente] {
+  color: var(--texto);
+  font-weight: 600;
+}
+.feed-pessoa[data-ciente] .icone {
+  flex: none;
+  color: var(--ok);
+  stroke-width: 2.5;
+}
+
+.feed-item-ciente {
+  gap: 6px;
+}
+
+/* ---- As duas faixas: "Você foi marcado" e "Fechar o dia" ---- */
+
+/* Mesma construção das faixas da gerência (fundo suave e fio de 3 px à
+   esquerda), para a tela ter uma gramática só de aviso. Oliva é o ciente, que
+   é ação da própria pessoa; dourado é o fechamento do dia, que é pendência. */
+.hoje-faixa {
+  margin: 0 0 var(--e3);
+  padding: var(--e3) var(--e4) var(--e2);
+  border-left: 3px solid var(--acao);
+  border-radius: var(--r-m);
+  background: var(--oliva-suave);
+}
+.hoje-faixa-fechar {
+  border-left-color: var(--dourado);
+  background: var(--dourado-suave);
+}
+.hoje-faixa-titulo {
+  margin: 0;
+  font-size: var(--t-16);
+  font-weight: 600;
+  line-height: 1.3;
+  color: var(--texto);
+  font-variant-numeric: tabular-nums;
+}
+.hoje-faixa-sub {
+  margin: 2px 0 0;
+  font-size: var(--t-13);
+  line-height: 1.4;
+  color: var(--texto-2);
+  font-variant-numeric: tabular-nums;
+}
+.hoje-faixa-lista {
+  list-style: none;
+  margin: var(--e2) 0 0;
+  padding: 0;
+}
+.hoje-faixa-item {
+  display: flex;
+  align-items: center;
+  gap: var(--e3);
+  padding: var(--e2) 0;
+  border-top: 1px solid var(--borda);
+}
+.hoje-faixa-corpo {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: block;
+  min-height: 44px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+/* O ponto que separa "Amanhã, primeiro horário" de "Herti agendou" mora no vão entre os dois. Quando a linha quebra, o
+   segundo pedaço começa a linha de baixo e o ponto cairia sozinho no começo dela: a faixa de 14px à esquerda, onde ele
+   fica nesse caso, é recortada. */
+.hoje-faixa-quando {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0 14px;
+  margin-left: -14px;
+  padding-left: 14px;
+  clip-path: inset(0 0 0 14px);
+  font-size: var(--t-13);
+  font-weight: 600;
+  line-height: 1.3;
+  color: var(--texto);
+  font-variant-numeric: tabular-nums;
+}
+.hoje-faixa-por {
+  position: relative;
+  font-weight: 400;
+  color: var(--texto-2);
+}
+.hoje-faixa-por::before {
+  content: "\00b7";
+  position: absolute;
+  left: -9px;
+  color: var(--texto-3);
+}
+.hoje-faixa-nome {
+  display: block;
+  margin-top: 2px;
+  font-size: var(--t-16);
+  font-weight: 600;
+  line-height: 1.3;
+  color: var(--texto);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.hoje-faixa-detalhe {
+  display: block;
+  margin-top: 2px;
+  font-size: var(--t-13);
+  line-height: 1.35;
+  color: var(--texto-2);
+  font-variant-numeric: tabular-nums;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.hoje-faixa-acoes {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: var(--e2);
+}
+.hoje-faixa-acoes .btn {
+  min-height: 44px;
+}
+.hoje-faixa-mais {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  padding: 0;
+  border: 0;
+  border-top: 1px solid var(--borda);
+  width: 100%;
+  background: none;
+  color: var(--acao);
+  font: inherit;
+  font-size: var(--t-14);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+}
+.hoje-faixa-mais:hover {
+  text-decoration: underline;
+}
+
+/* Fechar o dia: três ações de um toque por serviço. No celular elas ganham a
+   linha de baixo inteira, cada uma com a largura que o rótulo pede e 44 px de
+   altura. Conta feita para 375 px: sobram 292 px para os três, e "Passar para
+   amanhã" não cabe ao lado de "Não realizado", então o rótulo curto
+   ("Amanhã") entra no lugar e o nome inteiro fica no aria-label. Em 320 px o
+   terceiro botão desce uma linha em vez de estourar. */
+.hoje-faixa-fechar .hoje-faixa-item {
+  flex-direction: column;
+  align-items: stretch;
+  gap: var(--e2);
+}
+.hoje-fechar-acoes {
+  flex-wrap: wrap;
+}
+.hoje-fechar-botao {
+  flex: 1 1 auto;
+  min-height: 44px;
+  padding: 0 var(--e2);
+  font-size: var(--t-13);
+  white-space: nowrap;
+}
+/* "Concluído" é o caminho mais comum e vem primeiro, com o texto na cor de ação. */
+.hoje-fechar-ok {
+  border-color: var(--acao);
+  color: var(--acao);
+}
+.hoje-fechar-longo {
+  display: none;
+}
+
+@media (min-width: 720px) {
+  .hoje-faixa-fechar .hoje-faixa-item {
+    flex-direction: row;
+    align-items: center;
+    gap: var(--e3);
+  }
+  .hoje-fechar-acoes {
+    flex: none;
+    flex-wrap: nowrap;
+  }
+  .hoje-fechar-botao {
+    flex: none;
+    padding: 0 var(--e3);
+    font-size: var(--t-14);
+  }
+  .hoje-fechar-longo {
+    display: inline;
+  }
+  .hoje-fechar-curto {
+    display: none;
+  }
+}
+
+/* ---- A barra inferior: o botão Agendar no meio ---- */
+
+/* Cinco itens: Hoje, Agendar, Carros, Serviços, Conta. O Agendar é o único com
+   forma cheia (pílula oliva de 46 por 30 px com o sinal de mais), dentro da
+   altura da barra: nada flutua por cima do conteúdo nem cobre o último cartão
+   da lista, que era o defeito do botão flutuante.
+   A pílula é 8 px mais alta que o ícone de 22 px dos outros itens. A margem
+   negativa em cima devolve esses 8 px, para o rótulo "Agendar" ficar na mesma
+   linha de base de "Hoje" e "Carros" em vez de 4 px abaixo. */
+#nav-inferior .nav-agendar {
+  color: var(--acao);
+}
+#nav-inferior .nav-agendar-marca {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 46px;
+  height: 30px;
+  margin-top: -8px;
+  border-radius: var(--r-pill);
+  background: var(--acao);
+  color: var(--acao-texto);
+  transition: background var(--transicao), transform var(--transicao);
+}
+#nav-inferior .nav-agendar:hover .nav-agendar-marca {
+  background: var(--acao-hover);
+}
+#nav-inferior .nav-agendar:active .nav-agendar-marca {
+  transform: scale(0.94);
+}
+/* A marca já diz que é o item da tela; o fio de 2 px dos destinos não se soma a ela. */
+#nav-inferior .nav-agendar[aria-current="page"]::before {
+  display: none;
+}
+/* Em 320 px cinco colunas têm 60 px, e "Serviços" em 13 px pede 56: o rótulo desce um degrau para não encostar. */
+@media (max-width: 359px) {
+  #nav-inferior[data-itens="5"] .nav-item {
+    font-size: var(--t-12);
   }
 }

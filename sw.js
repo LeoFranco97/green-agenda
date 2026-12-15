@@ -13,8 +13,15 @@
    Nunca devolve index.html para requisição que não seja de navegação.
    VERSAO é escrita à mão a cada deploy. */
 
-const VERSAO = 'green-agenda-v8';
-/* -v7 desde 25/09/2026: esquema 5 (equipe oficial, perfil financeiro), o
+const VERSAO = 'green-agenda-v9';
+/* -v9 desde 15/12/2026: esquema 6 e a rodada do grupo de dezembro
+   (docs/redesign/GRUPO-DEZ-2026.md): tela de agendar no modelo do grupo, tela
+   Carros, ciente, fechar o dia e o botão Agendar na barra inferior. Nenhum
+   arquivo novo no pré-cache: tudo mora nos módulos e nas folhas que já
+   estavam na lista. Sem trocar a chave, quem já usa o app ficaria com o
+   JavaScript antigo lendo dados do esquema novo.
+   -v8 desde 25/09/2026: tela de entrar com o seletor de conta em duas linhas.
+   -v7 desde 25/09/2026: esquema 5 (equipe oficial, perfil financeiro), o
    seletor de conta na tela de entrar e a publicação no GitHub Pages
    (scripts/publicar.sh), que serve o app em subcaminho: por isso todo
    caminho aqui continua relativo (./).

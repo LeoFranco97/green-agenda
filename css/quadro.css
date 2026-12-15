@@ -28,7 +28,19 @@
    - alvo de toque de 44 px em tudo que se toca, contando a margem;
    - o quadro não usa .col-760: max-width de 1200 px com duas colunas no
      desktop, uma coluna com recuo de 16 px no celular. As vistas "Por hora"
-     e "Por pessoa" continuam em css/hoje.css, sem mudança. */
+     e "Por pessoa" continuam em css/hoje.css, sem mudança.
+
+   Rodada de 15/12/2026 (docs/redesign/GRUPO-DEZ-2026.md, seção 5): o grupo
+   parou de mandar presença, então
+   - "Onde estou" virou uma linha (.onde-linha) no fim do bloco de resumo, e
+     os cinco botões só aparecem depois do toque em "Trocar";
+   - os números grandes passaram a contar serviços (Em andamento, A realizar,
+     Concluídos, e os condicionais Atrasados e Sem ciente);
+   - a coluna larga do quadro é a dos serviços, com o cartão de css/hoje.css;
+     os grupos de pessoas por lugar foram para a coluna do lado;
+   - o bloco "Sem aviso" tracejado, com os botões de cobrança, deu lugar a uma
+     lista simples de nomes (.quadro-livres). O único tracejado que sobra na
+     tela é o número "Sem ciente". */
 
 /* ==================================================================
    0. A cor de cada lugar, em um lugar só
@@ -44,6 +56,8 @@
 .quadro-cor-set-ent { --quadro-cor: var(--set-ent); }
 .quadro-cor-set-cor { --quadro-cor: var(--set-cor); }
 .quadro-cor-st-em-andamento { --quadro-cor: var(--st-em-andamento); }
+.quadro-cor-st-confirmado { --quadro-cor: var(--st-confirmado); }
+.quadro-cor-st-concluido { --quadro-cor: var(--st-concluido); }
 .quadro-cor-st-atrasado { --quadro-cor: var(--st-atrasado); }
 .quadro-cor-info { --quadro-cor: var(--info); }
 
@@ -51,23 +65,74 @@
    1. A faixa "Onde estou" (2.5)
    ================================================================== */
 
-/* Ela abre as três vistas de Hoje, então mora aqui e não em css/hoje.css: o
-   prefixo onde- é deste lote. Antes do toque a faixa é neutra, sem cor
-   nenhuma; a cor só entra depois que a pessoa diz onde está. */
+/* O prefixo onde- é deste arquivo. Desde 15/12/2026 a presença é uma linha
+   discreta no fim do bloco de resumo de Hoje: um ponto na cor do lugar, o
+   rótulo "Onde estou:", o lugar e "Trocar". Ela lê como texto, não como
+   cartão, porque deixou de ser a primeira pergunta da tela. */
+.onde-linha {
+  display: flex;
+  align-items: center;
+  gap: var(--e2);
+  min-height: 44px;
+  font-size: var(--t-14);
+  line-height: 1.35;
+  color: var(--texto-2);
+}
+.onde-linha-ponto {
+  flex: none;
+  width: 8px;
+  height: 8px;
+  border-radius: var(--r-pill);
+  background: var(--quadro-cor, var(--borda-forte));
+}
+.onde-linha-texto {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+.onde-linha-rotulo {
+  margin-right: 6px;
+}
+.onde-linha-lugar {
+  font-weight: 600;
+  color: var(--texto);
+}
+.onde-linha-detalhe {
+  color: var(--texto-2);
+}
+.onde-linha-lugar + .onde-linha-detalhe::before {
+  content: ", ";
+}
+/* Botão em forma de link, com 44 px de altura de toque e folga lateral para o dedo. */
+.onde-linha-trocar {
+  flex: none;
+  min-height: 44px;
+  padding: 0 var(--e2);
+  border: 0;
+  border-radius: var(--r-s);
+  background: none;
+  color: var(--acao);
+  font: inherit;
+  font-size: var(--t-14);
+  font-weight: 600;
+  cursor: pointer;
+}
+.onde-linha-trocar:hover {
+  text-decoration: underline;
+}
+
+/* O painel dos cinco botões, que abre abaixo da linha depois do toque. Neutro,
+   sem cor nenhuma: a cor só entra no ponto da linha, depois que a pessoa diz
+   onde está. */
 .onde {
   margin: 0 0 var(--e4);
   padding: var(--e3) var(--e4);
   border: 1px solid var(--borda);
   border-radius: var(--r-m);
   background: var(--card);
-}
-.onde-titulo {
-  margin: 0 0 var(--e2);
-  font-size: var(--t-12);
-  font-weight: 600;
-  letter-spacing: 0.1em;
-  text-transform: uppercase;
-  color: var(--texto-2);
 }
 
 /* Cinco botões em duas linhas de três no celular e em uma linha de cinco no
@@ -128,63 +193,6 @@
 .onde-outro-linha .btn {
   flex: none;
   min-height: 48px;
-}
-
-/* Estado depois do toque: um bloco só, com a barra de 4 px na cor do lugar. */
-.onde-atual {
-  position: relative;
-  display: flex;
-  align-items: center;
-  gap: var(--e3);
-  min-height: 56px;
-  padding: var(--e2) var(--e3) var(--e2) var(--e4);
-  border: 1px solid var(--borda);
-  border-radius: var(--r-s);
-  background: var(--card);
-  overflow: hidden;
-}
-.onde-atual-barra {
-  position: absolute;
-  left: 0;
-  top: 0;
-  bottom: 0;
-  width: 4px;
-  background: var(--quadro-cor, var(--borda-forte));
-}
-.onde-atual-icone {
-  flex: none;
-  display: flex;
-  color: var(--texto-2);
-}
-.onde-atual-texto {
-  flex: 1 1 auto;
-  min-width: 0;
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-}
-.onde-atual-rotulo {
-  font-size: var(--t-16);
-  font-weight: 600;
-  color: var(--texto);
-}
-/* Hora com tabular-nums: os algarismos da Inter são proporcionais por padrão. */
-/* Em serviço o detalhe é "Entrega, Tatiane Moraes, desde 14:30", e em 375 px
-   ele não cabe numa linha: cortado, some justamente a hora. Duas linhas, e a
-   faixa cresce os poucos pixels necessários. */
-.onde-atual-detalhe {
-  font-size: var(--t-13);
-  color: var(--texto-2);
-  font-variant-numeric: tabular-nums;
-  display: -webkit-box;
-  -webkit-box-orient: vertical;
-  -webkit-line-clamp: 2;
-  line-clamp: 2;
-  overflow: hidden;
-}
-.onde-trocar {
-  flex: none;
-  min-height: 44px;
 }
 
 /* A linha que explica por que o check-in não mudou o bloco: o serviço vence a
@@ -276,6 +284,7 @@
   display: flex;
   flex-wrap: wrap;
   gap: var(--e3);
+  margin-bottom: var(--e5);
 }
 .quadro-numero {
   position: relative;
@@ -327,15 +336,15 @@
   border-color: var(--acao);
   background: var(--oliva-suave);
 }
-/* "Sem aviso" é o único tracejado da tela, aqui e no cartão de pessoa. */
-.quadro-num-sem-aviso {
+/* Zero não grita: o número continua do mesmo tamanho, em --texto-3. */
+.quadro-numero[data-zero] .quadro-numero-valor {
+  color: var(--texto-3);
+}
+/* "Sem ciente" é o único tracejado da tela: serviço em que alguém da equipe
+   ainda não confirmou que viu. */
+.quadro-num-sem-ciente {
   --quadro-cor: transparent;
   border: 2px dashed var(--borda-forte);
-}
-.quadro-unidade {
-  margin: var(--e2) 0 var(--e5);
-  font-size: var(--t-13);
-  color: var(--texto-3);
 }
 
 /* ==================================================================
@@ -409,14 +418,6 @@
 }
 .quadro-pessoa[data-grupo="folga"] {
   background: var(--fundo-2);
-}
-.quadro-pessoa-sem-aviso {
-  border: 2px dashed var(--borda-forte);
-}
-/* "Com agenda, sem lugar": cartão comum, sem barra e sem tracejado, porque a
-   pessoa não é gente de cobrar e o único tracejado da tela é o "Sem aviso". */
-.quadro-pessoa-sem-lugar {
-  --quadro-cor: transparent;
 }
 .quadro-pessoa .avatar {
   flex: none;
@@ -506,86 +507,58 @@
 .quadro-pessoa[data-grupo="servico"] .quadro-pessoa-prox {
   color: var(--texto-2);
 }
-/* A 3.2 pede 36 px neste botão; alvo de toque é regra dura e vence a medida de
-   conforto, então ele fica em 44. */
-.quadro-pedir {
-  align-self: flex-start;
-  min-height: 44px;
-  margin-top: var(--e1);
-}
 
 /* ==================================================================
-   5. "Quem ainda não avisou" e as próximas horas (3.5 e 3.3)
+   5. Os serviços do quadro e o bloco de quem está sem serviço
    ================================================================== */
 
-.quadro-semaviso-acoes {
-  display: flex;
-  flex-direction: column;
-  gap: var(--e2);
-  margin-top: var(--e3);
-}
-.quadro-semaviso-acoes .btn {
-  min-height: 48px;
-}
-.quadro-tudo-certo {
-  display: flex;
-  align-items: center;
-  gap: var(--e2);
+/* O cartão de serviço é o de css/hoje.css (.feed-lista e .feed-item), o mesmo
+   das vistas "Por hora" e "Por pessoa". Aqui só entra o que é do quadro: a
+   frase calma de grupo vazio e a lista de nomes do bloco final. */
+.quadro-calmo {
   margin: 0;
-  padding: var(--e4);
-  border: 2px dashed var(--borda-forte);
-  border-radius: var(--r-m);
+  padding: var(--e3) 0;
   font-size: var(--t-14);
-  color: var(--texto-2);
+  color: var(--texto-3);
 }
-.quadro-tudo-certo .icone {
-  flex: none;
-  color: var(--ok);
+.quadro > .vazio,
+.quadro-grupos > .vazio {
+  padding: var(--e6) var(--e4);
+}
+.quadro .vazio-acao .btn {
+  min-height: 44px;
 }
 
-.quadro-proximas-lista {
+/* Quem está de turno, sem serviço e sem lugar: nomes em linha, sem cartão,
+   sem tracejado e sem botão em destaque. */
+.quadro-livres {
   list-style: none;
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--e2) var(--e4);
   margin: 0;
   padding: 0;
-  border: 1px solid var(--borda);
-  border-radius: var(--r-m);
-  background: var(--card);
-  overflow: hidden;
 }
-.quadro-proxima {
-  display: flex;
+.quadro-livre {
+  display: inline-flex;
   align-items: center;
-  gap: var(--e3);
-  width: 100%;
-  min-height: 44px;
-  padding: var(--e2) var(--e3);
-  border: 0;
-  border-bottom: 1px solid var(--borda);
-  background: none;
-  color: var(--texto);
-  font: inherit;
-  text-align: left;
-  cursor: pointer;
-}
-.quadro-proximas-lista li:last-child .quadro-proxima {
-  border-bottom: 0;
-}
-.quadro-proxima:hover {
-  background: var(--fundo-2);
-}
-.quadro-proxima-hora {
-  flex: none;
-  font-size: var(--t-13);
-  font-weight: 600;
-  font-variant-numeric: tabular-nums;
-}
-.quadro-proxima-nome {
-  min-width: 0;
+  gap: var(--e2);
+  min-height: 32px;
   font-size: var(--t-14);
-  color: var(--texto-2);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  color: var(--texto);
+}
+.quadro-livre .avatar {
+  flex: none;
+}
+.quadro-livres-acoes {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 var(--e2);
+  margin-top: var(--e2);
+  margin-left: calc(var(--e3) * -1);
+}
+.quadro-livres-acoes .btn {
+  min-height: 44px;
 }
 
 /* ==================================================================
@@ -675,8 +648,9 @@
    (media query): o valor é um só, 900 px, e é o único ponto de quebra. */
 @container quadro (min-width: 700px) {
   /* Coluna da esquerda 1fr, coluna da direita 300 px fixos, medianiz de 24 px.
-     "Sem aviso" e as próximas horas ocupam a coluna da direita inteira; "Folga"
-     fica embaixo dos outros grupos, na esquerda, que é a ordem da 3.2.
+     Os serviços abertos ocupam a esquerda, as pessoas por lugar e o bloco de
+     quem está sem serviço ocupam a direita, e os serviços encerrados ficam
+     embaixo dos abertos, na esquerda.
      Medido em 24/09/2026: em 1440 de janela a esquerda tem 812 px e a grade de
      cartões dá 4 colunas; em 1024 a esquerda tem 396 px e dá 2 colunas, que é
      o que cabe ao lado de uma coluna de 300 px. */
@@ -716,9 +690,6 @@
   }
   .quadro-numero-valor {
     font-size: 48px;
-  }
-  .quadro-semaviso-acoes .btn {
-    width: 100%;
   }
   /* Os cinco botões da faixa numa linha só: 88 px de faixa no desktop. */
   .onde-botoes {

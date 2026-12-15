@@ -3,9 +3,18 @@
    régua de slots, sugestões e alternativas, horário de funcionamento,
    escala, estado derivado de veículo e equipe, atraso, alertas de operação,
    "Precisa de atenção" e lanes da grade. Lê dados pelo módulo dados; nunca
-   toca o DOM. Só grava numa função, aplicarStatusSimples (DIRECAO-2 6.2),
-   que resolve a menor cadeia de transições numa transação e audita cada
-   passo; todo o resto é leitura.
+   toca o DOM. Grava em poucas funções, sempre numa transação e com
+   auditoria: aplicarStatusSimples (DIRECAO-2 6.2), que resolve a menor
+   cadeia de transições, e as quatro da rodada de dezembro de 2026
+   (inserirNaSequencia, marcarCiente, desfazerCiente e passarParaAmanha);
+   todo o resto é leitura.
+   Esquema v6 (docs/redesign/GRUPO-DEZ-2026.md, seção 5): as sete formas de
+   quando viram hora (horasDoQuando), carona usa o carro sem reservar (não
+   gera conflito nem ocupa), a rota do dia de um carro com quem vai em cada
+   trecho e quem está de carona (rotaDoCarro, posicaoNaRota), o encaixe "na
+   sequência de" (inserirNaSequencia), o ciente da equipe (marcarCiente,
+   pendentesDeCiente) e o fechamento do dia (servicosParaFecharODia,
+   passarParaAmanha).
    Esquema v4 (docs/redesign/DIRECAO-3.md, 2.2 e 3.4): presença efetiva de
    uma pessoa no dia com precedência (serviço agora, check-in, folga, nada),
    pessoas de turno e quem ainda não avisou.
@@ -66,9 +75,11 @@ const nomeCliente = (a) => dados.nomeDoCliente(a);
 const membrosDe = (equipeId) => { const e = equipeId ? dados.equipePorId(equipeId) : null; return e ? (e.membros || []).slice() : []; };
 const aproximado = (a) => !!(a && a.horaAproximada);
 
-/** "Entrega, Tatiane Moraes, 08:30 às 10:00"; com hora aproximada, "Loja, tarde". Usado em comTexto e nos motivos de disponibilidade. */
+/** "Entrega, Tatiane Moraes, 08:30 às 10:00"; com hora aproximada, "Loja, tarde", "Finalização, depois das 17:30" ou "Entrega, primeiro horário". Usado em comTexto e nos motivos de disponibilidade. */
 export function descricaoCurta(a) {
-  const periodo = aproximado(a) && dados.PERIODOS[a.periodo] && a.periodo !== 'hora' ? dados.PERIODOS[a.periodo].curto : null;
+  let periodo = aproximado(a) && dados.PERIODOS[a.periodo] && a.periodo !== 'hora' ? dados.PERIODOS[a.periodo].curto : null;
+  const quando = aproximado(a) ? dados.quandoDe(a) : null;
+  if (quando === 'primeiro_horario' || (quando === 'depois_das' && a.horaInicio)) periodo = dados.rotuloQuando(a).toLowerCase();
   const partes = [nomeTipo(a), nomeCliente(a), periodo || util.fmtIntervalo(a.horaInicio, a.horaFim)];
   return partes.filter(Boolean).join(', ');
 }
@@ -78,8 +89,17 @@ function rotuloMotivoIndisponibilidade(i) {
   return i.detalhe || (m ? m.rotulo : 'Indisponível');
 }
 
+/**
+ * Carona usa o carro sem reservar (GRUPO-DEZ-2026 1.5): para conflito, disponibilidade, limite e rodízio, o serviço de
+ * carona é um serviço sem carro. O dado gravado já vem assim (dados tira o `veiculoId` de quem tem `carona`); isto
+ * cobre o candidato que a tela ainda está montando.
+ */
+function semCarona(a) {
+  return a && a.carona && a.carona.veiculoId && a.veiculoId ? Object.assign({}, a, { veiculoId: null }) : a;
+}
+
 function ativosDoDia(iso, ignorarId) {
-  return dados.agendamentosDoDia(iso).filter((a) => statusAtivo(a.status) && a.id !== ignorarId);
+  return dados.agendamentosDoDia(iso).filter((a) => statusAtivo(a.status) && a.id !== ignorarId).map(semCarona);
 }
 
 function indisponibilidadesCruzando(veiculoId, data, horaInicio, horaFim) {
@@ -681,14 +701,31 @@ function rebaixarAproximados(lista, c, outros) {
     : k));
 }
 
+/**
+ * Dois serviços ligados por "na sequência de" (um aponta para o outro em `depoisDeId`) dividem carro e gente de
+ * propósito. Quando um dos dois tem hora aproximada (o caso do grupo: "na sequência da entrega de BC", sem hora), o
+ * choque de horário e a folga curta entre eles não são aviso nem conflito: é a ordem da rota. Dois com hora marcada
+ * que se cruzam continuam sendo conflito.
+ */
+function semChoqueDeSequencia(lista, c, outros) {
+  if (!lista.length) return lista;
+  const ligados = new Set();
+  for (const o of outros) {
+    const ligado = (c.depoisDeId && c.depoisDeId === o.id) || (c.id && o.depoisDeId === c.id);
+    if (ligado && (aproximado(c) || aproximado(o))) ligados.add(o.id);
+  }
+  if (!ligados.size) return lista;
+  return lista.filter((k) => !(k.comId && ligados.has(k.comId) && (k.motivo === 'sobreposicao' || k.motivo === 'sem_folga_deslocamento')));
+}
+
 /** Detecção com a lista de ativos do dia já carregada (reaproveitada pela régua, pelos horários livres e pelo dia). */
 function detectarCom(candidato, ativos) {
-  const c = Object.assign({ responsaveis: [], equipeId: null, veiculoId: null }, candidato);
+  const c = semCarona(Object.assign({ responsaveis: [], equipeId: null, veiculoId: null }, candidato));
   if (!c.data || !c.horaInicio || !c.horaFim) return [];
   const config = cfg();
   const outros = ativos.filter((o) => o.id !== c.id);
   const sobrepostos = outros.filter((o) => sobrepoeAg(c, o));
-  return rebaixarAproximados([].concat(
+  return semChoqueDeSequencia(rebaixarAproximados([].concat(
     conflitosDeSobreposicao(c, sobrepostos),
     conflitosDeIndisponibilidade(c),
     conflitosDeEscala(c),
@@ -699,7 +736,7 @@ function detectarCom(candidato, ativos) {
     conflitosDeJanela(c, config),
     conflitosDeLimite(c, outros),
     conflitosDeHorarioDoCarro(c)
-  ), c, outros);
+  ), c, outros), c, outros);
 }
 
 /**
@@ -732,7 +769,7 @@ const liberacaoPendente = (a) => !!(a && a.liberacao && a.liberacao.estado === '
  * @returns {Map<string, object[]>}
  */
 export function conflitosDoDia(iso, lista) {
-  const ativos = (lista || dados.agendamentosDoDia(iso)).filter((a) => statusAtivo(a.status));
+  const ativos = (lista || dados.agendamentosDoDia(iso)).filter((a) => statusAtivo(a.status)).map(semCarona);
   const mapa = new Map();
   for (const a of ativos) {
     const graves = detectarCom(a, ativos).filter(ehGrave);
@@ -1642,6 +1679,54 @@ export function horasDoPeriodo(iso, periodo, setorId) {
   return { horaInicio: primeira.de, horaFim: ultima.ate, fechado };
 }
 
+const HORA_ESCRITA = /^(\d{1,2}):(\d{2})$/;
+
+/**
+ * As sete formas de quando viram hora (GRUPO-DEZ-2026, seção 5). Devolve tudo que a tela precisa pôr no candidato:
+ * basta `Object.assign(candidato, regras.horasDoQuando(...))`, sem o campo `fechado`.
+ * - `agora`: a hora atual arredondada para 5 min, hora de verdade (não aproximada);
+ * - `primeiro_horario`: o início do expediente do dia (a abertura da primeira faixa), aproximado;
+ * - `manha`, `tarde`, `dia_todo`: as faixas do dia, como horasDoPeriodo, aproximado;
+ * - `hora`: a hora informada, hora de verdade;
+ * - `depois_das`: a hora informada como início aproximado ("depois das 17:30" grava 17:30 e avisa em vez de bloquear).
+ * O fim de `agora`, `primeiro_horario`, `hora` e `depois_das` é o início mais a duração (`opcoes.duracaoMin`, senão a
+ * duração padrão da config). Dia fechado não bloqueia: usa as faixas do último dia aberto e devolve `fechado: true`.
+ * @param {string} iso a data
+ * @param {'agora'|'primeiro_horario'|'manha'|'tarde'|'dia_todo'|'hora'|'depois_das'} quando chave de dados.QUANDOS
+ * @param {string|null} [hora] "HH:MM", só para `hora` e `depois_das`
+ * @param {string|null} [setorId] setor com horário próprio, como em horasDoPeriodo
+ * @param {{duracaoMin?:number, agoraMin?:number}} [opcoes] duração do serviço; `agoraMin` troca o relógio (teste)
+ * @returns {{quando:string, periodo:'manha'|'tarde'|'dia'|'hora', horaInicio:string, horaFim:string, horaAproximada:boolean, fechado:boolean}|null}
+ *   null para quando desconhecido, ou para `hora` e `depois_das` sem hora válida
+ */
+export function horasDoQuando(iso, quando, hora, setorId, opcoes = {}) {
+  const q = dados.QUANDOS[quando];
+  if (!iso || !q) return null;
+  const op = opcoes || {};
+  const config = cfg();
+  const dur = Math.max(5, Number(op.duracaoMin) || config.duracaoPadraoMin || 90);
+  const fimDe = (ini) => util.minParaHora(Math.min(min(ini) + dur, MINUTOS_DIA - 1));
+  const saida = (horaInicio, horaFim, fechado) => ({ quando, periodo: q.periodo, horaInicio, horaFim, horaAproximada: q.aproximado, fechado: !!fechado });
+  if (quando === 'manha' || quando === 'tarde' || quando === 'dia_todo') {
+    const h = horasDoPeriodo(iso, q.periodo, setorId);
+    return saida(h.horaInicio, h.horaFim, h.fechado);
+  }
+  if (quando === 'primeiro_horario') {
+    const h = horasDoPeriodo(iso, 'manha', setorId);
+    return saida(h.horaInicio, fimDe(h.horaInicio), h.fechado);
+  }
+  const fechado = !faixasCom(config, iso, setorId).length;
+  if (quando === 'agora') {
+    const agoraMin = typeof op.agoraMin === 'number' ? op.agoraMin : util.agoraMin();
+    const ini = util.minParaHora(util.clamp(util.arredondarMin(agoraMin, 5, 'perto'), 0, MINUTOS_DIA - 5));
+    return saida(ini, fimDe(ini), fechado);
+  }
+  const m = HORA_ESCRITA.exec(String(hora || '').trim());
+  if (!m || Number(m[1]) > 23 || Number(m[2]) > 59) return null;
+  const ini = util.minParaHora(Number(m[1]) * 60 + Number(m[2]));
+  return saida(ini, fimDe(ini), fechado);
+}
+
 /**
  * Por que o dia está fechado, pronto para mostrar. null em dia aberto.
  * @param {string} iso @param {string} [setorId] @returns {{rotulo:string, texto:string, nome:string|null}|null}
@@ -2080,4 +2165,352 @@ export function lanes(lista) {
   }
   fechar();
   return mapa;
+}
+
+/* ---------------- Rota do carro, sequência, ciente e fechamento do dia (GRUPO-DEZ-2026, seção 5) ---------------- */
+
+/** "Primeiro horário" é o começo do expediente: na mesma hora, vem antes de quem só tem a hora ou o turno. */
+const ehPrimeiroHorario = (a) => dados.quandoDe(a) === 'primeiro_horario';
+const ordemPorHora = (a, b) => (a.horaInicio || '').localeCompare(b.horaInicio || '') ||
+  (Number(ehPrimeiroHorario(b)) - Number(ehPrimeiroHorario(a))) || String(a.id).localeCompare(String(b.id));
+
+/**
+ * Ordem da rota de uma lista de serviços do mesmo carro e do mesmo dia:
+ * 1. quem tem `ordemRota` vem na ordem dela; sem `ordemRota` em ninguém, vale a hora;
+ * 2. serviço sem `ordemRota` com hora marcada entra antes do primeiro, também de hora marcada, que começa depois dele;
+ *    "primeiro horário" entra na frente, antes de quem não é primeiro horário; o resto sem hora marcada vai para o fim;
+ * 3. `depoisDeId` manda por último: o serviço vem logo depois daquele para o qual aponta (e leva os seus atrás).
+ * Elo quebrado (aponta para fora da lista) é ignorado, e um ciclo não trava: quem sobrar entra no fim, pela base.
+ */
+function ordenarRota(lista) {
+  const comOrdem = lista.filter((a) => a.ordemRota != null).sort((a, b) => Number(a.ordemRota) - Number(b.ordemRota) || ordemPorHora(a, b));
+  const semOrdem = lista.filter((a) => a.ordemRota == null).sort(ordemPorHora);
+  let base;
+  if (!comOrdem.length) base = semOrdem;
+  else {
+    base = comOrdem.slice();
+    for (const s of semOrdem) {
+      const i = ehPrimeiroHorario(s)
+        ? base.findIndex((o) => !ehPrimeiroHorario(o))
+        : aproximado(s) ? -1 : base.findIndex((o) => !aproximado(o) && min(o.horaInicio) > min(s.horaInicio));
+      if (i < 0) base.push(s); else base.splice(i, 0, s);
+    }
+  }
+  const ids = new Set(base.map((a) => a.id));
+  const elo = (a) => (a.depoisDeId && a.depoisDeId !== a.id && ids.has(a.depoisDeId) ? a.depoisDeId : null);
+  const filhos = new Map();
+  for (const a of base) { const pai = elo(a); if (pai) { if (!filhos.has(pai)) filhos.set(pai, []); filhos.get(pai).push(a); } }
+  const saida = [];
+  const postos = new Set();
+  const por = (a) => {
+    if (postos.has(a.id)) return;
+    postos.add(a.id);
+    saida.push(a);
+    for (const f of filhos.get(a.id) || []) por(f);
+  };
+  for (const a of base) if (!elo(a)) por(a);
+  for (const a of base) por(a);
+  return saida;
+}
+
+const fimOuInicio = (a) => Math.max(min(a.horaFim || a.horaInicio || '00:00'), min(a.horaInicio || '00:00'));
+
+/** O trecho da rota em que uma carona embarca: o que ela aponta em `depoisDeId`, senão o que cruza o horário dela, senão o mais próximo. */
+function trechoDaCarona(c, trechos) {
+  if (!trechos.length) return null;
+  const apontado = c.depoisDeId ? trechos.find((t) => t.agendamento.id === c.depoisDeId) : null;
+  if (apontado) return apontado;
+  const ini = min(c.horaInicio || '00:00');
+  const fim = fimOuInicio(c);
+  const cruza = trechos.find((t) => sobrepoe(ini, Math.max(fim, ini + 1), min(t.agendamento.horaInicio || '00:00'), Math.max(fimOuInicio(t.agendamento), min(t.agendamento.horaInicio || '00:00') + 1)));
+  if (cruza) return cruza;
+  return trechos.slice().sort((x, y) => Math.abs(min(x.agendamento.horaInicio || '00:00') - ini) - Math.abs(min(y.agendamento.horaInicio || '00:00') - ini))[0];
+}
+
+/**
+ * O dia de um carro (GRUPO-DEZ-2026 4.3 e seção 5, item 3): os serviços que RESERVAM o carro naquele dia, na ordem da
+ * rota, com quem vai em cada trecho e quem pega carona em cada um. É a resposta para "o bongô está livre amanhã cedo?".
+ * Ordem: `ordemRota` quando houver, senão a hora, e `depoisDeId` por cima (o serviço vem logo depois do que ele aponta).
+ * Cancelado fica de fora; concluído e não realizado continuam na rota, na posição deles. Serviço de carona não é
+ * trecho: aparece em `caronas` do trecho em que embarca (o que ele aponta, o que cruza o horário dele, ou o mais próximo).
+ * Sem filtro de visibilidade, como o feed de Hoje.
+ * @param {string} veiculoId @param {string} iso
+ * @returns {{agendamento:object, posicao:number, total:number, pessoas:{usuarioId:string, nome:string, ciente:boolean, quando:number|null, dispensa:boolean}[],
+ *   equipeTexto:string, caronas:{agendamento:object, pessoas:object[], equipeTexto:string}[]}[]}
+ *   `pessoas` é dados.cientesDe(agendamento); `equipeTexto` é dados.nomeDosResponsaveis (inclui quem não é do cadastro).
+ *   Lista vazia quando o carro não tem serviço no dia (quem só tem carona nele aparece em caronasDoCarro).
+ */
+export function rotaDoCarro(veiculoId, iso) {
+  if (!veiculoId || !iso) return [];
+  const doDia = dados.agendamentosDoDia(iso).filter((a) => a.status !== 'cancelado');
+  const ordenados = ordenarRota(doDia.filter((a) => dados.veiculoReservado(a) === veiculoId));
+  const trechos = ordenados.map((a, i) => ({
+    agendamento: a, posicao: i + 1, total: ordenados.length,
+    pessoas: dados.cientesDe(a), equipeTexto: dados.nomeDosResponsaveis(a), caronas: []
+  }));
+  for (const c of doDia.filter((a) => a.carona && a.carona.veiculoId === veiculoId).sort(ordemPorHora)) {
+    const alvo = trechoDaCarona(c, trechos);
+    if (alvo) alvo.caronas.push({ agendamento: c, pessoas: dados.cientesDe(c), equipeTexto: dados.nomeDosResponsaveis(c) });
+  }
+  return trechos;
+}
+
+/**
+ * Quem está de carona num carro no dia: os serviços com `carona.veiculoId` igual ao carro (cancelados fora), por hora,
+ * com as pessoas de cada um. Serve para o carro que só leva carona naquele dia e para o total de passageiros.
+ * @param {string} veiculoId @param {string} iso
+ * @returns {{agendamento:object, pessoas:object[], equipeTexto:string}[]}
+ */
+export function caronasDoCarro(veiculoId, iso) {
+  if (!veiculoId || !iso) return [];
+  return dados.agendamentosDoDia(iso)
+    .filter((a) => a.status !== 'cancelado' && a.carona && a.carona.veiculoId === veiculoId)
+    .sort(ordemPorHora)
+    .map((a) => ({ agendamento: a, pessoas: dados.cientesDe(a), equipeTexto: dados.nomeDosResponsaveis(a) }));
+}
+
+/**
+ * A posição de um serviço na rota do carro dele, para o cartão ("2 de 3 no Bongô"). Serviço de carona devolve a
+ * posição do trecho em que embarca, com `carona: true`. null quando o serviço não tem carro, está cancelado ou não existe.
+ * @param {object|string} agendamentoOuId
+ * @returns {{veiculoId:string, posicao:number, total:number, carona:boolean, anteriorId:string|null, proximoId:string|null}|null}
+ */
+export function posicaoNaRota(agendamentoOuId) {
+  const a = typeof agendamentoOuId === 'string' ? dados.agendamentoPorId(agendamentoOuId) : agendamentoOuId;
+  if (!a || !a.data || a.status === 'cancelado') return null;
+  const ehCarona = !!(a.carona && a.carona.veiculoId);
+  const veiculoId = ehCarona ? a.carona.veiculoId : dados.veiculoReservado(a);
+  if (!veiculoId) return null;
+  const rota = rotaDoCarro(veiculoId, a.data);
+  const i = rota.findIndex((t) => (ehCarona ? t.caronas.some((c) => c.agendamento.id === a.id) : t.agendamento.id === a.id));
+  if (i < 0) return null;
+  return {
+    veiculoId, posicao: rota[i].posicao, total: rota.length, carona: ehCarona,
+    anteriorId: i > 0 ? rota[i - 1].agendamento.id : null, proximoId: i + 1 < rota.length ? rota[i + 1].agendamento.id : null
+  };
+}
+
+/** Quem pode mexer na ordem: quem reordena rota, quem edita o serviço ou quem criou. Sem usuário (uso interno), passa. */
+function podeMexerNaRota(a, u) {
+  if (!u) return true;
+  return capNoServico('reordenarRota', a, u).ok || capNoServico('editarServico', a, u).ok || a.criadoPor === u.id;
+}
+
+/**
+ * "Na sequência de" (GRUPO-DEZ-2026, seção 5, item 1): encaixa o serviço `id` logo depois do serviço `depoisDeId` na
+ * rota do carro e reordena. Os dois precisam ser do mesmo dia e do mesmo carro (o serviço encaixado pode ser carona
+ * nesse carro). Quem vinha logo depois do anterior passa a vir depois do encaixado; o buraco que o encaixado deixou é
+ * fechado; `ordemRota` é regravada de 1 em diante para toda a rota do carro no dia, e a mudança é auditada uma vez
+ * (`rota_reordenada`). Não mexe em hora: sequência é ordem, não horário. `depoisDeId` nulo tira o serviço da sequência.
+ * @param {string} id @param {string|null} depoisDeId @param {object} [usuario] padrão: sessão
+ * @returns {{ok:boolean, erro?:string, agendamento:object|null, rota:object[]}} `rota` é rotaDoCarro depois do encaixe
+ */
+export function inserirNaSequencia(id, depoisDeId, usuario) {
+  const u = usuario || dados.sessao.usuario();
+  const a = dados.agendamentoPorId(id);
+  const falha = (erro) => ({ ok: false, erro, agendamento: a, rota: [] });
+  if (!a) return falha('Serviço não encontrado');
+  if (!podeMexerNaRota(a, u)) return falha('Você não tem permissão para mudar a ordem deste serviço');
+  const ehCarona = !!(a.carona && a.carona.veiculoId);
+  const carro = ehCarona ? a.carona.veiculoId : dados.veiculoReservado(a);
+  const anterior = depoisDeId ? dados.agendamentoPorId(depoisDeId) : null;
+  if (depoisDeId) {
+    if (!anterior || anterior.status === 'cancelado') return falha('O serviço de antes não foi encontrado');
+    if (anterior.id === a.id) return falha('Um serviço não vem depois dele mesmo');
+    if (anterior.data !== a.data) return falha('Só dá para encaixar depois de um serviço do mesmo dia');
+    if (!carro || dados.veiculoReservado(anterior) !== carro) return falha('Só dá para encaixar depois de um serviço do mesmo carro');
+  }
+  const antigoAnterior = a.depoisDeId || null;
+  const novoAnterior = anterior ? anterior.id : null;
+  const novo = dados.repo.transacao(() => {
+    const doCarro = () => dados.agendamentosDoDia(a.data).filter((x) => x.status !== 'cancelado' && dados.veiculoReservado(x) === carro);
+    if (!ehCarona) {
+      /* Fecha o buraco: quem vinha depois deste passa a vir depois de quem vinha antes dele. */
+      for (const x of doCarro()) if (x.depoisDeId === a.id) dados.repo.atualizar('agendamentos', x.id, { depoisDeId: antigoAnterior === x.id ? null : antigoAnterior });
+      /* Abre a vaga: quem vinha logo depois do anterior passa a vir depois deste. */
+      if (novoAnterior) for (const x of doCarro()) if (x.id !== a.id && x.depoisDeId === novoAnterior) dados.repo.atualizar('agendamentos', x.id, { depoisDeId: a.id });
+    }
+    let gravado = dados.repo.atualizar('agendamentos', a.id, { depoisDeId: novoAnterior });
+    if (!ehCarona && carro) {
+      ordenarRota(doCarro()).forEach((x, i) => {
+        if (x.ordemRota !== i + 1) { const g = dados.repo.atualizar('agendamentos', x.id, { ordemRota: i + 1 }); if (x.id === a.id) gravado = g; }
+      });
+    }
+    dados.auditar({
+      acao: 'rota_reordenada', entidade: 'agendamento', entidadeId: a.id, userId: u ? u.id : undefined,
+      rotulo: descricaoCurta(gravado), campos: dados.diffCampos(a, gravado, ['depoisDeId', 'ordemRota']),
+      motivo: anterior ? 'Na sequência de ' + descricaoCurta(anterior) : 'Saiu da sequência', setorId: gravado.setorId || null
+    });
+    return gravado;
+  });
+  return { ok: true, agendamento: novo, rota: carro ? rotaDoCarro(carro, a.data) : [] };
+}
+
+/**
+ * O "Ciente" que substitui o joinha do grupo (GRUPO-DEZ-2026 4.4): registra em `cientes` que a pessoa viu o serviço em
+ * que foi marcada, com a hora, audita (`ciente_marcado`) e tira da frente os avisos de equipe daquele serviço para ela.
+ * Só quem está na equipe dá ciente; dar por outra pessoa exige alocarRecursos ou verTudo. Repetir não duplica.
+ * O ciente cai sozinho quando o dia ou a hora do serviço mudam (dados.repo.atualizar).
+ * @param {string} id @param {string} [usuarioId] padrão: a pessoa da sessão
+ * @returns {{ok:boolean, erro?:string, agendamento:object|null, jaEstava:boolean}}
+ */
+export function marcarCiente(id, usuarioId) {
+  const sessaoU = dados.sessao.usuario();
+  const quem = usuarioId || (sessaoU ? sessaoU.id : null);
+  const a = dados.agendamentoPorId(id);
+  if (!a || !quem) return { ok: false, erro: 'Serviço não encontrado', agendamento: a, jaEstava: false };
+  if (!expandirPessoas(a).has(quem)) return { ok: false, erro: 'Só quem está na equipe do serviço dá ciente', agendamento: a, jaEstava: false };
+  if (sessaoU && sessaoU.id !== quem && !dados.pode('alocarRecursos', sessaoU) && !dados.pode('verTudo', sessaoU)) {
+    return { ok: false, erro: 'Sem permissão para dar ciente por outra pessoa', agendamento: a, jaEstava: false };
+  }
+  const jaEstava = (a.cientes || []).some((c) => c.usuarioId === quem);
+  const novo = dados.repo.transacao(() => {
+    let gravado = a;
+    if (!jaEstava) {
+      gravado = dados.repo.atualizar('agendamentos', id, { cientes: (a.cientes || []).concat({ usuarioId: quem, quando: Date.now() }) });
+      const porOutro = sessaoU && sessaoU.id !== quem ? ', marcado por ' + nomeCurto(sessaoU.nome) : '';
+      dados.auditar({
+        acao: 'ciente_marcado', entidade: 'agendamento', entidadeId: id, userId: sessaoU ? sessaoU.id : quem,
+        rotulo: primeiroNomeDe(quem) + ' ciente de ' + descricaoCurta(gravado) + porOutro, motivo: null, setorId: gravado.setorId || null
+      });
+    }
+    dados.lerAvisosDeEquipe(id, quem);
+    return gravado;
+  });
+  return { ok: true, agendamento: novo, jaEstava };
+}
+
+/**
+ * Desfaz um ciente (o "desfazer" do toast). Deixa a linha "Ciente desfeito" na auditoria, para o histórico do serviço
+ * não dizer que a pessoa está ciente quando o chip dela voltou para "aguardando". Não reabre o aviso.
+ * @param {string} id @param {string} [usuarioId] padrão: a pessoa da sessão @returns {{ok:boolean, agendamento:object|null}}
+ */
+export function desfazerCiente(id, usuarioId) {
+  const sessaoU = dados.sessao.usuario();
+  const quem = usuarioId || (sessaoU ? sessaoU.id : null);
+  const a = dados.agendamentoPorId(id);
+  if (!a || !quem || !(a.cientes || []).some((c) => c.usuarioId === quem)) return { ok: false, agendamento: a };
+  const novo = dados.repo.transacao(() => {
+    const gravado = dados.repo.atualizar('agendamentos', id, { cientes: a.cientes.filter((c) => c.usuarioId !== quem) });
+    dados.auditar({
+      acao: 'ciente_desfeito', entidade: 'agendamento', entidadeId: id, userId: sessaoU ? sessaoU.id : quem,
+      rotulo: primeiroNomeDe(quem) + ' desfez o ciente de ' + descricaoCurta(gravado), motivo: null, setorId: gravado.setorId || null
+    });
+    return gravado;
+  });
+  return { ok: true, agendamento: novo };
+}
+
+/**
+ * Os serviços em que a pessoa foi marcada e ainda não deu ciente: está na equipe (responsável ou membro da equipe
+ * cadastrada), não foi ela que criou, o serviço é de hoje em diante e continua aberto. É a lista do botão "Ciente".
+ * @param {string} [usuarioId] padrão: a pessoa da sessão @returns {object[]} por data e hora
+ */
+export function pendentesDeCiente(usuarioId) {
+  const sessaoU = dados.sessao.usuario();
+  const quem = usuarioId || (sessaoU ? sessaoU.id : null);
+  if (!quem) return [];
+  const hoje = util.hojeISO();
+  return dados.repo.listar('agendamentos', (a) => a.data >= hoje && statusAtivo(a.status) && a.criadoPor !== quem
+    && !(a.cientes || []).some((c) => c.usuarioId === quem) && expandirPessoas(a).has(quem)).sort(ordemDataHora);
+}
+
+/**
+ * A faixa "Fechar o dia" (GRUPO-DEZ-2026 4.2 e seção 5, item 2): os serviços que ainda estão a realizar ou em
+ * andamento no dia, mais os dos dias anteriores que ninguém fechou (por padrão, até 7 dias para trás). Cada um se
+ * resolve com um toque: concluir ou não realizado (aplicarStatusSimples) ou passarParaAmanha.
+ * @param {string} [iso] padrão: hoje
+ * @param {{diasAtras?:number, usuario?:object, soMeus?:boolean}} [opcoes] `diasAtras` 0 devolve só os do dia; `soMeus`
+ *   (com `usuario`) fica só com os que a pessoa criou ou em que está na equipe
+ * @returns {object[]} do mais antigo para o mais novo, por hora
+ */
+export function servicosParaFecharODia(iso, opcoes = {}) {
+  const dia = iso || util.hojeISO();
+  const op = opcoes || {};
+  const atras = op.diasAtras == null ? 7 : Math.max(0, Number(op.diasAtras) || 0);
+  let lista = dados.agendamentosEntre(util.addDias(dia, -atras), dia).filter((a) => statusAtivo(a.status));
+  if (op.soMeus && op.usuario) lista = lista.filter((a) => a.criadoPor === op.usuario.id || expandirPessoas(a).has(op.usuario.id));
+  return lista.sort(ordemDataHora);
+}
+
+/** O próximo dia aberto depois de `iso` (pula domingo, feriado e exceção fechada), até 14 dias. */
+function proximoDiaAberto(iso) {
+  let d = util.addDias(iso, 1);
+  for (let n = 0; n < 14 && diaFechado(d); n++) d = util.addDias(d, 1);
+  return d;
+}
+
+/**
+ * "Passar para amanhã" da faixa Fechar o dia: leva o serviço para o próximo dia aberto (contado de hoje, ou da data
+ * dele quando ela é futura), mantendo o quando: manhã, tarde, dia todo e primeiro horário ganham as horas do dia novo;
+ * hora marcada e "depois das" mantêm a hora; "agora" vira hora marcada. O serviço volta a ser A realizar (confirmado)
+ * mesmo que estivesse em andamento, sai da sequência e da ordem da rota do dia antigo, perde os cientes (o compromisso
+ * mudou) e ganha uma entrada em `reagendamentos`. Audita `servico_adiado`. Não notifica na hora: devolve `notificar`
+ * para o chamador disparar depois da janela de desfazer (avisa a equipe, com "Ciente", e a gestão), e `antes` para desfazer.
+ * @param {string} id @param {object} [usuario] padrão: sessão
+ * @returns {{ok:boolean, erro?:string, agendamento:object|null, antes:object|null, conflitos:object[], notificar:Function}}
+ *   `conflitos` é detectarConflitos do serviço no dia novo, para a tela avisar
+ */
+export function passarParaAmanha(id, usuario) {
+  const u = usuario || dados.sessao.usuario();
+  const a = dados.agendamentoPorId(id);
+  const nada = () => {};
+  const falha = (erro) => ({ ok: false, erro, agendamento: a, antes: a, conflitos: [], notificar: nada });
+  if (!a) return falha('Serviço não encontrado');
+  if (!statusAtivo(a.status)) return falha('Este serviço já foi encerrado');
+  if (u && !capNoServico('reagendar', a, u).ok && !capNoServico('statusCampo', a, u).ok && a.criadoPor !== u.id) {
+    return falha('Você não tem permissão para passar este serviço para amanhã');
+  }
+  const hoje = util.hojeISO();
+  const destino = proximoDiaAberto(a.data > hoje ? a.data : hoje);
+  let quando = dados.quandoDe(a);
+  if (quando === 'agora') quando = 'hora';
+  const porFaixa = quando === 'manha' || quando === 'tarde' || quando === 'dia_todo' || quando === 'primeiro_horario';
+  const horas = porFaixa ? horasDoQuando(destino, quando, null, a.setorId, { duracaoMin: quando === 'primeiro_horario' ? duracaoMin(a) : 0 }) : null;
+  const agoraMs = Date.now();
+  const mudancas = {
+    data: destino, quando,
+    horaInicio: horas ? horas.horaInicio : a.horaInicio, horaFim: horas ? horas.horaFim : a.horaFim,
+    status: a.status === 'a_caminho' || a.status === 'em_andamento' ? 'confirmado' : a.status,
+    ordemRota: null, depoisDeId: null, cientes: [],
+    reagendamentos: (a.reagendamentos || []).concat({
+      de: { data: a.data, horaInicio: a.horaInicio, horaFim: a.horaFim },
+      para: { data: destino, horaInicio: horas ? horas.horaInicio : a.horaInicio, horaFim: horas ? horas.horaFim : a.horaFim },
+      motivo: { opcao: 'outro', texto: 'Passado para amanhã' }, por: u ? u.id : null, quando: agoraMs
+    })
+  };
+  const novo = dados.semAvisoDeEquipe(() => dados.repo.transacao(() => {
+    /* Quem vinha na sequência deste, no dia antigo, passa a vir depois de quem vinha antes dele. */
+    for (const x of dados.agendamentosDoDia(a.data)) {
+      if (x.id !== a.id && x.depoisDeId === a.id) dados.repo.atualizar('agendamentos', x.id, { depoisDeId: a.depoisDeId || null });
+    }
+    const gravado = dados.repo.atualizar('agendamentos', id, mudancas);
+    dados.auditar({
+      acao: 'servico_adiado', entidade: 'agendamento', entidadeId: id, userId: u ? u.id : undefined,
+      rotulo: descricaoCurta(gravado), campos: dados.diffCampos(a, gravado, ['data', 'horaInicio', 'horaFim', 'status']),
+      motivo: 'Passado para amanhã', setorId: gravado.setorId || null
+    });
+    return gravado;
+  }));
+  const notificar = () => {
+    dados.avisarEquipe(novo.id, { motivo: 'mudou', forcar: true });
+    const quem = u ? nomeCurto(u.nome) + ' passou para ' : 'Passou para ';
+    dados.notificar({
+      tipo: 'agenda', titulo: 'Passado para amanhã', texto: quem + util.fmtDataMedia(destino) + ': ' + descricaoCurta(novo),
+      para: dados.gestoresIds().concat(novo.criadoPor || []), link: '#/servico/' + id
+    });
+  };
+  return { ok: true, agendamento: novo, antes: a, conflitos: detectarConflitos(novo), notificar };
+}
+
+/**
+ * Avisa a equipe de um serviço: cada pessoa da equipe que não é quem criou e ainda não deu ciente recebe uma
+ * notificação de agenda com `pedeCiente: true` (a tela mostra o botão "Ciente"). Já acontece sozinho a cada serviço
+ * gravado em que a equipe tem gente diferente de quem criou, e a cada troca de equipe, dia ou hora (dados.repo); esta
+ * função é para reenviar. Idempotente, salvo `forcar`. Ver dados.avisarEquipe.
+ * @param {object|string} agendamentoOuId @param {{para?:string[], motivo?:'novo'|'mudou', forcar?:boolean}} [opcoes]
+ * @returns {object|null} a notificação gravada, ou null sem ninguém para avisar
+ */
+export function notificarEquipe(agendamentoOuId, opcoes) {
+  return dados.avisarEquipe(agendamentoOuId, opcoes);
 }

@@ -2,6 +2,9 @@
    Constantes de domínio (contrato), repositório e persistência isolada,
    migração, sessão e credenciais, permissões e visibilidade, lookups,
    auditoria, notificação, presenças do dia (esquema 4, DIRECAO-3 seção 2),
+   o agendamento no formato do grupo de dezembro de 2026 (esquema 6,
+   docs/redesign/GRUPO-DEZ-2026.md, seção 5: quando, paradas, carona, cientes
+   e a sequência na rota do carro, com o aviso para a equipe marcada),
    fila de sync, preferências e controle dos dados de demonstração.
    Este é o ÚNICO arquivo que toca localStorage e sessionStorage.
    Ver ESPECIFICACAO.md, seções 2, 4, 5, 6.11 e 6.12.
@@ -13,17 +16,21 @@
    sessão é do Firebase Auth. Com `ativo: false` nada disso é carregado. */
 
 import * as util from './util.js';
-import { gerarSeed, veiculoStrada, tipoLoja, equipeOficial, SENHA_DEMO } from './seed.js';
+import { gerarSeed, veiculoStrada, tipoLoja, equipeOficial, rodadaDezembro, SENHA_DEMO } from './seed.js';
+import { textoDaData } from './whatsapp.js';
 import * as nuvem from './nuvem.js';
 
 /* ------------------------------------------------------------------ */
 /* Constantes de domínio (contrato; podem ser importadas já)           */
 /* ------------------------------------------------------------------ */
 
-/* 4 desde 24/09/2026 (docs/redesign/DIRECAO-3.md, seção 2): coleção `presencas` (onde cada pessoa está no dia), apelidos e
+/* 6 desde 15/12/2026 (docs/redesign/GRUPO-DEZ-2026.md, seção 5): `quando`, `paradas`, `carona`, `cientes` e `depoisDeId` nos
+   agendamentos, `apelidos` nos veículos, a frota real do grupo (Bongô, 02, Ônix, Strada, 06) e Fran e Luan na equipe.
+   5 desde 25/09/2026: equipe oficial.
+   4 desde 24/09/2026 (docs/redesign/DIRECAO-3.md, seção 2): coleção `presencas` (onde cada pessoa está no dia), apelidos e
    conta compartilhada em usuários, `responsavelTexto` em agendamentos e `config.locais` (loja e galpão).
    3 desde 22/09/2026 (docs/redesign/DIRECAO-2.md, seção 2): período e campos livres nos agendamentos, Strada e tipo "Loja". */
-export const VERSAO_ESQUEMA = 5;
+export const VERSAO_ESQUEMA = 6;
 
 /** Chaves de armazenamento. Prefixo único para limpar tudo com segurança. `presencas` entrou por último na v4: a ordem é usada para limpar e recriar. */
 export const CHAVES = {
@@ -79,11 +86,13 @@ export const STATUS_FINAIS = ['concluido', 'cancelado', 'nao_realizado'];
 
 /**
  * Status enxuto (DIRECAO-2 2.4 e 6.1): os oito internos continuam em STATUS e em regras.TRANSICOES; isto é só exibição.
- * Os quatro primeiros são os que o grupo tem (o "não marcado" do grupo é o Agendado). `cancelado` é o quinto rótulo,
- * só de exibição, nunca opção de um toque: cancelar antes e não realizar no local são coisas diferentes.
+ * Os quatro primeiros são os que o grupo tem, com os rótulos do grupo: A realizar, Em andamento, Concluído e Não
+ * realizado. O primeiro se chamava "Agendado" até dezembro de 2026; só o rótulo mudou, a chave continua `agendado`
+ * (GRUPO-DEZ-2026, seção 5). `cancelado` é o quinto rótulo, só de exibição, nunca opção de um toque: cancelar antes e
+ * não realizar no local são coisas diferentes.
  */
 export const STATUS_SIMPLES = {
-  agendado: { rotulo: 'Agendado', classe: 'status-confirmado', inclui: ['aguardando_conf', 'confirmado', 'reagendado'] },
+  agendado: { rotulo: 'A realizar', classe: 'status-confirmado', inclui: ['aguardando_conf', 'confirmado', 'reagendado'] },
   em_andamento: { rotulo: 'Em andamento', classe: 'status-em-andamento', inclui: ['a_caminho', 'em_andamento'] },
   concluido: { rotulo: 'Concluído', classe: 'status-concluido', inclui: ['concluido'] },
   nao_realizado: { rotulo: 'Não realizado', classe: 'status-nao-realizado', inclui: ['nao_realizado'] },
@@ -99,7 +108,7 @@ export function statusSimples(status) {
   return 'agendado';
 }
 
-/** @param {string} status interno @returns {string} rótulo simples ("Agendado", "Em andamento", ...) */
+/** @param {string} status interno @returns {string} rótulo simples ("A realizar", "Em andamento", "Concluído", "Não realizado" ou "Cancelado") */
 export function rotuloSimples(status) {
   return STATUS_SIMPLES[statusSimples(status)].rotulo;
 }
@@ -114,6 +123,62 @@ export const PERIODOS = {
   dia: { id: 'dia', rotulo: 'Dia todo', curto: 'dia todo' },
   hora: { id: 'hora', rotulo: 'Hora exata', curto: 'hora exata' }
 };
+
+/**
+ * As sete formas de dizer quando, como o grupo escreve (GRUPO-DEZ-2026, seções 3 e 5), na ordem dos chips da tela de
+ * agendar. `quando` convive com `periodo`, que continua existindo e continua sendo o que as telas antigas leem: cada
+ * quando tem o seu período (`periodo`), e `aproximado` diz se a hora gravada é só referência (conflito vira aviso).
+ * `pedeHora`: o chip abre a escolha de hora. `soHoje`: só faz sentido na data de hoje. As horas saem de
+ * regras.horasDoQuando.
+ */
+export const QUANDOS = {
+  agora: { id: 'agora', rotulo: 'Agora', curto: 'agora', periodo: 'hora', aproximado: false, pedeHora: false, soHoje: true },
+  primeiro_horario: { id: 'primeiro_horario', rotulo: 'Primeiro horário', curto: 'primeiro horário', periodo: 'manha', aproximado: true, pedeHora: false, soHoje: false },
+  manha: { id: 'manha', rotulo: 'Manhã', curto: 'manhã', periodo: 'manha', aproximado: true, pedeHora: false, soHoje: false },
+  tarde: { id: 'tarde', rotulo: 'Tarde', curto: 'tarde', periodo: 'tarde', aproximado: true, pedeHora: false, soHoje: false },
+  dia_todo: { id: 'dia_todo', rotulo: 'Dia todo', curto: 'dia todo', periodo: 'dia', aproximado: true, pedeHora: false, soHoje: false },
+  hora: { id: 'hora', rotulo: 'Hora marcada', curto: 'hora marcada', periodo: 'hora', aproximado: false, pedeHora: true, soHoje: false },
+  depois_das: { id: 'depois_das', rotulo: 'Depois das', curto: 'depois das', periodo: 'hora', aproximado: true, pedeHora: true, soHoje: false }
+};
+
+/** As chaves de QUANDOS na ordem da interface. */
+export const QUANDOS_ORDEM = ['agora', 'primeiro_horario', 'manha', 'tarde', 'dia_todo', 'hora', 'depois_das'];
+
+const QUANDO_DO_PERIODO = { manha: 'manha', tarde: 'tarde', dia: 'dia_todo', hora: 'hora' };
+
+/** O período antigo que corresponde a um quando ('hora' para desconhecido). @param {string} quando @returns {'manha'|'tarde'|'dia'|'hora'} */
+export function quandoParaPeriodo(quando) {
+  return QUANDOS[quando] ? QUANDOS[quando].periodo : 'hora';
+}
+
+/** O quando que corresponde a um período antigo ('hora' para desconhecido). @param {string} periodo @returns {'manha'|'tarde'|'dia_todo'|'hora'} */
+export function periodoParaQuando(periodo) {
+  return QUANDO_DO_PERIODO[periodo] || 'hora';
+}
+
+/**
+ * O quando de um registro: o campo `quando` quando existe e é válido; senão, o que o `periodo` antigo diz. Use esta
+ * função em vez de ler `a.quando` direto: registro que veio de tela antiga ou de outra versão pode não ter o campo.
+ * @param {object} a @returns {'agora'|'primeiro_horario'|'manha'|'tarde'|'dia_todo'|'hora'|'depois_das'}
+ */
+export function quandoDe(a) {
+  if (!a) return 'hora';
+  return QUANDOS[a.quando] ? a.quando : periodoParaQuando(a.periodo);
+}
+
+/**
+ * O quando para o cartão e o detalhe, sem a data: "08:30" (hora marcada e agora), "Depois das 17:30", "Primeiro
+ * horário", "Manhã", "Tarde", "Dia todo". Vazio sem hora nenhuma. Para a data junto ("15/12 às 08:30"), use
+ * whatsapp.textoDaData.
+ * @param {object} a @returns {string}
+ */
+export function rotuloQuando(a) {
+  if (!a) return '';
+  const q = quandoDe(a);
+  if (q === 'hora' || q === 'agora') return a.horaInicio || '';
+  if (q === 'depois_das') return a.horaInicio ? 'Depois das ' + a.horaInicio : 'Depois';
+  return QUANDOS[q].rotulo;
+}
 
 /** Origem do documento (DIRECAO-2 2.1): quanto dele é obrigatório. */
 export const ORIGENS = {
@@ -177,7 +242,8 @@ export const ACOES_AUDITORIA = {
   mensagem_preparada: 'Mensagem preparada', disponibilidade_editada: 'Disponibilidade editada',
   excecao_criada: 'Data específica criada', excecao_removida: 'Data específica removida',
   registro_rapido: 'Registro rápido', registro_colado: 'Registro colado do WhatsApp', mensagem_copiada: 'Mensagem copiada para o grupo',
-  presenca_marcada: 'Presença marcada', presenca_corrigida: 'Presença corrigida'
+  presenca_marcada: 'Presença marcada', presenca_corrigida: 'Presença corrigida',
+  ciente_marcado: 'Ciente', ciente_desfeito: 'Ciente desfeito', servico_adiado: 'Passado para amanhã'
 };
 
 /* ---- Esquema v4: presença do dia (docs/redesign/DIRECAO-3.md, seção 2) ---- */
@@ -436,13 +502,130 @@ function comLugarGalpao(config) {
   });
 }
 
+/* ---- Esquema v6: o agendamento no formato do grupo de dezembro de 2026 (docs/redesign/GRUPO-DEZ-2026.md, seção 5) ---- */
+
+/**
+ * Campos que todo agendamento ganhou na v6. Nada foi renomeado nem removido.
+ * - `quando`: uma chave de QUANDOS; convive com `periodo` (ver acertarAgendamento);
+ * - `paradas`: os locais ALÉM do principal, em ordem, cada um `{clienteNome, localTexto}`. O principal continua em
+ *   `endereco`/`localTexto` e `clienteId`/`clienteNome`; dados.paradasDe(a) devolve todos juntos;
+ * - `carona`: `{veiculoId}` quando a pessoa vai de passageira num carro que está em outro serviço, ou null. Carona
+ *   não reserva o carro: com `carona` preenchida, `veiculoId` é sempre null;
+ * - `cientes`: quem da equipe já deu ciente, `{usuarioId, quando}` com `quando` em ms. Zera quando o dia ou a hora mudam;
+ * - `depoisDeId`: o serviço do mesmo carro e do mesmo dia que vem imediatamente antes na rota, ou null;
+ * - `ordemRota`: já existia (posição na rota do dia, 1 em diante, ou null).
+ * Cada documento recebe arrays próprios: use camposV6() em vez de espalhar este objeto.
+ */
+export const AGENDAMENTO_V6_PADRAO = { quando: 'hora', paradas: [], carona: null, cientes: [], depoisDeId: null, ordemRota: null };
+
+/** Campo que todo veículo ganhou na v6: `apelidos`, as formas que o grupo escreve e o leitor casa ("bongo", "a 02"). */
+export const VEICULO_V6_PADRAO = { apelidos: [] };
+
+const textoLimpo = (v) => String(v == null ? '' : v).trim();
+
+/**
+ * Deixa um agendamento coerente com o esquema 6, no lugar. Roda em toda criação e em toda atualização, para as telas
+ * antigas (que só conhecem `periodo`) e as novas (que mandam `quando`) gravarem a mesma coisa:
+ * - `quando` mandado de propósito vence: `periodo` e `horaAproximada` passam a ser os dele (QUANDOS);
+ * - sem `quando` mandado, vale o `periodo`: `quando` é rederivado sempre que os dois deixam de combinar, e um
+ *   "depois das" que perdeu a aproximação (alguém escolheu hora exata numa tela antiga) vira hora marcada;
+ * - `carona` preenchida tira o carro do serviço (`veiculoId` null); escolher um carro de verdade desfaz a carona;
+ * - `paradas` e `cientes` saem sempre como arrays novos e limpos.
+ * @param {object} doc o documento vivo @param {{quando?:boolean, veiculoId?:boolean, carona?:boolean}} mandado o que veio de propósito nesta gravação
+ */
+function acertarAgendamento(doc, mandado = {}) {
+  doc.paradas = (Array.isArray(doc.paradas) ? doc.paradas : [])
+    .map((p) => ({ clienteNome: textoLimpo(p && p.clienteNome), localTexto: textoLimpo(p && p.localTexto) }))
+    .filter((p) => p.clienteNome || p.localTexto);
+  doc.cientes = (Array.isArray(doc.cientes) ? doc.cientes : [])
+    .filter((c) => c && c.usuarioId)
+    .map((c) => ({ usuarioId: c.usuarioId, quando: typeof c.quando === 'number' ? c.quando : 0 }));
+  if (mandado.veiculoId && !mandado.carona && doc.veiculoId) doc.carona = null;
+  doc.carona = doc.carona && doc.carona.veiculoId ? { veiculoId: doc.carona.veiculoId } : null;
+  if (doc.carona) doc.veiculoId = null;
+  if (doc.depoisDeId === undefined || doc.depoisDeId === '' || doc.depoisDeId === doc.id) doc.depoisDeId = null;
+  if (doc.ordemRota === undefined) doc.ordemRota = null;
+  if (mandado.quando && QUANDOS[doc.quando]) {
+    doc.periodo = QUANDOS[doc.quando].periodo;
+    doc.horaAproximada = QUANDOS[doc.quando].aproximado;
+  } else {
+    if (!QUANDOS[doc.quando] || QUANDOS[doc.quando].periodo !== doc.periodo) doc.quando = periodoParaQuando(doc.periodo);
+    if (doc.quando === 'depois_das' && doc.horaAproximada === false) doc.quando = 'hora';
+  }
+  return doc;
+}
+
+/** Só acrescenta: `quando` sai do `periodo` que já existia, e as listas nascem vazias. Nenhum campo é apagado. */
+function migrarAgendamentoV5(a) {
+  const novo = Object.assign({}, a);
+  if (!QUANDOS[novo.quando]) novo.quando = periodoParaQuando(novo.periodo);
+  novo.paradas = Array.isArray(novo.paradas) ? novo.paradas : [];
+  if (novo.carona === undefined) novo.carona = null;
+  novo.cientes = Array.isArray(novo.cientes) ? novo.cientes : [];
+  if (novo.depoisDeId === undefined) novo.depoisDeId = null;
+  if (novo.ordemRota === undefined) novo.ordemRota = null;
+  return novo;
+}
+
+const mesmoTexto = (x, y) => util.normalizar(x).trim() === util.normalizar(y).trim();
+
+/**
+ * A frota real do grupo no lugar da fictícia (GRUPO-DEZ-2026 1.4), para quem já tinha dados. Todo veículo ganha
+ * `apelidos`. Os três carros fictícios do seed antigo (Fiorino, Baú e Saveiro) que ninguém renomeou viram os carros
+ * reais no mesmo id (Bongô, 02 e Ônix), para nenhum registro ficar sem carro; a placa fictícia sai, e placa que o
+ * usuário digitou fica. Carro que o usuário renomeou ou criou não é tocado. A Strada só ganha os apelidos de leitura,
+ * e a 06 entra quando ainda não existe. Nada é apagado.
+ */
+function frotaV6(veiculos) {
+  const rodada = rodadaDezembro(util.hojeISO(), agora());
+  const saida = veiculos.map((v) => {
+    if (!v) return v;
+    const novo = Object.assign({}, v, { apelidos: Array.isArray(v.apelidos) ? v.apelidos.slice() : [] });
+    const antigo = rodada.frotaAntiga[v.id];
+    const oficial = rodada.veiculos.find((x) => x.id === v.id);
+    if (antigo && oficial && mesmoTexto(v.nome, antigo.nome) && mesmoTexto(v.apelido, antigo.apelido)) {
+      Object.assign(novo, {
+        nome: oficial.nome, apelido: oficial.apelido, inicial: oficial.inicial, tipo: oficial.tipo, capacidade: oficial.capacidade,
+        placa: v.placa === antigo.placa ? '' : v.placa, alteradoEm: agora(), versao: (v.versao || 1) + 1
+      });
+    }
+    const daFrota = rodada.veiculos.find((x) => mesmoTexto(x.apelido, novo.apelido));
+    if (daFrota) for (const ap of daFrota.apelidos) if (!novo.apelidos.some((x) => mesmoTexto(x, ap))) novo.apelidos.push(ap);
+    return novo;
+  });
+  for (const oficial of rodada.veiculos) {
+    if (!saida.some((v) => v && (v.id === oficial.id || mesmoTexto(v.apelido, oficial.apelido)))) saida.push(oficial);
+  }
+  return saida;
+}
+
+/**
+ * Fran e Luan entram na equipe (cargo "Trabalho a definir", perfil campo) e três pessoas ganham o apelido que o grupo
+ * usa: Nena (Marilene), Clebi (Cleibiane) e Mari (Maria Eduarda). Só acrescenta: apelido que já existe não se repete,
+ * e quem já tem o id ou o email não é criado de novo. A senha de demonstração dos dois nasce em repo.iniciar.
+ */
+function equipeV6(usuarios) {
+  const rodada = rodadaDezembro(util.hojeISO(), agora());
+  const saida = usuarios.map((u) => {
+    const extras = u && rodada.apelidos[u.id];
+    if (!extras) return u;
+    const atuais = Array.isArray(u.apelidos) ? u.apelidos : [];
+    const faltam = extras.filter((ap) => !atuais.some((x) => mesmoTexto(x, ap)));
+    return faltam.length ? Object.assign({}, u, { apelidos: atuais.concat(faltam), alteradoEm: agora(), versao: (u.versao || 1) + 1 }) : u;
+  });
+  for (const p of rodada.pessoas) {
+    if (!saida.some((u) => u && (u.id === p.id || String(u.email || '').toLowerCase() === p.email))) saida.push(p);
+  }
+  return saida;
+}
+
 /** Documento novo já nasce com os campos do esquema atual, mesmo quando a tela que cria é de uma versão anterior. */
 function comCamposAtuais(colecao, doc) {
   if (colecao === 'tipos') return migrarTipoV1(doc || {});
   if (colecao === 'agendamentos') {
-    const novo = Object.assign({ notaInterna: '', mensagensEnviadas: [], origem: 'loja' }, AGENDAMENTO_V3_PADRAO, AGENDAMENTO_V4_PADRAO, doc);
+    const novo = Object.assign({ notaInterna: '', mensagensEnviadas: [], origem: 'loja' }, AGENDAMENTO_V3_PADRAO, AGENDAMENTO_V4_PADRAO, AGENDAMENTO_V6_PADRAO, doc);
     if (novo.periodo !== 'hora' && (!doc || doc.horaAproximada === undefined)) novo.horaAproximada = true;
-    return novo;
+    return acertarAgendamento(novo, { quando: !!(doc && QUANDOS[doc.quando]) });
   }
   if (colecao === 'usuarios') return migrarUsuarioV3(doc || {});
   if (colecao === 'presencas') {
@@ -450,7 +633,11 @@ function comCamposAtuais(colecao, doc) {
     novo.historico = Array.isArray(novo.historico) ? novo.historico.slice() : [];
     return novo;
   }
-  if (colecao === 'veiculos') return Object.assign({ horario: null, limiteDia: null }, doc);
+  if (colecao === 'veiculos') {
+    const novo = Object.assign({ horario: null, limiteDia: null }, doc);
+    novo.apelidos = Array.isArray(novo.apelidos) ? novo.apelidos.slice() : [];
+    return novo;
+  }
   if (colecao === 'equipes') return Object.assign({ limiteDia: null }, doc);
   if (colecao === 'config') return comLugarGalpao(migrarConfigV1(Object.assign({}, doc)));
   return Object.assign({}, doc);
@@ -504,6 +691,19 @@ export const MIGRACOES = {
   4: (d) => {
     const lista = (nome) => (Array.isArray(d[nome]) ? d[nome] : []);
     return Object.assign({}, d, { usuarios: alinharEquipeV4(lista('usuarios')) });
+  },
+  /* 5 para 6 (o grupo em dezembro de 2026, GRUPO-DEZ-2026 seção 5): só acrescenta. Cada agendamento ganha `quando`
+     (derivado do `periodo` que já tinha), `paradas`, `carona`, `cientes` e `depoisDeId`; cada veículo ganha `apelidos`;
+     os três carros fictícios do seed antigo viram os carros reais no mesmo id e a 06 entra (frotaV6); Fran e Luan
+     entram na equipe e Marilene, Cleibiane e Maria Eduarda ganham o apelido do grupo (equipeV6). Registro, cliente,
+     carro e pessoa criados pelo usuário continuam como estão. */
+  5: (d) => {
+    const lista = (nome) => (Array.isArray(d[nome]) ? d[nome] : []);
+    return Object.assign({}, d, {
+      agendamentos: lista('agendamentos').map(migrarAgendamentoV5),
+      veiculos: frotaV6(lista('veiculos')),
+      usuarios: equipeV6(lista('usuarios'))
+    });
   }
 };
 
@@ -549,7 +749,8 @@ export const ROTULOS_CAMPO = {
   periodo: 'Período', horaAproximada: 'Hora aproximada', tipoLivre: 'Tipo (texto livre)', clienteNome: 'Cliente (texto livre)',
   localTexto: 'Local (texto livre)', veiculoTexto: 'Carro (texto livre)', autorTexto: 'Assinado por', mensagemOriginal: 'Mensagem do grupo',
   lugar: 'Lugar', lugarTexto: 'Lugar (texto livre)', desde: 'Desde', apelidos: 'Apelidos', contaCompartilhada: 'Conta compartilhada',
-  responsavelTexto: 'Quem vai (texto livre)', locais: 'Lugares', registradoPor: 'Marcado por', servicoId: 'Serviço'
+  responsavelTexto: 'Quem vai (texto livre)', locais: 'Lugares', registradoPor: 'Marcado por', servicoId: 'Serviço',
+  quando: 'Quando', paradas: 'Paradas', carona: 'Carona', cientes: 'Cientes', depoisDeId: 'Na sequência de'
 };
 
 /** Rótulo legível de um campo. @param {string} campo @returns {string} */
@@ -1155,6 +1356,8 @@ export const repo = {
     if (colecao === 'agendamentos') indexar(novo);
     enfileirar('criar', colecao, novo.id, copia(novo));
     marcarSuja(colecao);
+    /* Esquema 6: quem foi marcado na equipe e não é quem criou recebe o aviso com "Ciente" (avisarEquipe). */
+    if (colecao === 'agendamentos') aoGravarAgendamento(null, novo);
     return copia(novo);
   },
 
@@ -1162,7 +1365,14 @@ export const repo = {
     const doc = colecaoViva(colecao).find((d) => d.id === id);
     if (!doc) throw new Error('Documento não encontrado: ' + colecao + '/' + id);
     const dataAntes = doc.data;
+    const antes = colecao === 'agendamentos' ? copia(doc) : null;
     Object.assign(doc, mudancas || {});
+    if (antes) {
+      const m = mudancas || {};
+      acertarAgendamento(doc, { quando: 'quando' in m, veiculoId: 'veiculoId' in m, carona: 'carona' in m });
+      /* Mudou o dia ou a hora: o ciente de antes era para outro compromisso, e a equipe é avisada de novo. */
+      if (!('cientes' in m) && doc.cientes.length && (antes.data !== doc.data || antes.horaInicio !== doc.horaInicio)) doc.cientes = [];
+    }
     /* Tela da v1 muda só duracaoPadraoMin: a primeira duração da lista acompanha (DIRECAO 5.2). */
     if (colecao === 'tipos' && mudancas && mudancas.duracaoPadraoMin != null && mudancas.duracoes === undefined) {
       doc.duracoes = [mudancas.duracaoPadraoMin].concat((doc.duracoes || []).slice(1).filter((x) => x !== mudancas.duracaoPadraoMin));
@@ -1176,6 +1386,7 @@ export const repo = {
     }
     enfileirar('atualizar', colecao, id, copia(doc));
     marcarSuja(colecao);
+    if (antes) aoGravarAgendamento(antes, doc);
     return copia(doc);
   },
 
@@ -1670,11 +1881,84 @@ export function nomeDoCliente(a) {
   return (c && c.nome) || String(a.clienteNome || '').trim() || '';
 }
 
-/** Apelido do carro cadastrado, o texto solto ("strada") ou vazio. @param {object} a @returns {string} */
+/**
+ * Apelido do carro cadastrado, o texto solto ("strada") ou vazio. Serviço de carona (esquema 6) devolve "carona na 02",
+ * que é como o grupo escreve no campo Veículo; para saber qual é o carro da carona, use carroDaCarona(a).
+ * @param {object} a @returns {string}
+ */
 export function nomeDoCarro(a) {
   if (!a) return '';
+  if (a.carona && a.carona.veiculoId) return textoDaCarona(a);
   const v = a.veiculoId ? colecaoViva('veiculos').find((x) => x.id === a.veiculoId) : null;
   return (v && (v.apelido || v.nome)) || String(a.veiculoTexto || '').trim() || '';
+}
+
+/** O veículo em que a pessoa vai de carona (cópia do cadastro), ou null quando o serviço não é de carona. @param {object} a @returns {object|null} */
+export function carroDaCarona(a) {
+  return a && a.carona && a.carona.veiculoId ? veiculoPorId(a.carona.veiculoId) : null;
+}
+
+/** "carona na 02", "carona no Bongô"; vazio quando o serviço não é de carona. @param {object} a @returns {string} */
+export function textoDaCarona(a) {
+  const v = carroDaCarona(a);
+  if (!a || !a.carona) return '';
+  const nome = v ? String(v.apelido || v.nome || '').trim() : '';
+  if (!nome) return 'carona';
+  return 'carona ' + (/^\d/.test(nome) || /a$/i.test(nome) ? 'na' : 'no') + ' ' + nome;
+}
+
+/**
+ * O carro que o serviço RESERVA: o `veiculoId`, ou null quando a pessoa vai de carona (carona usa o carro sem
+ * reservar, GRUPO-DEZ-2026 1.5). É o que conflito, disponibilidade e rota perguntam.
+ * @param {object} a @returns {string|null}
+ */
+export function veiculoReservado(a) {
+  if (!a || (a.carona && a.carona.veiculoId)) return null;
+  return a.veiculoId || null;
+}
+
+/**
+ * Todos os locais do serviço em ordem, o principal primeiro e depois as paradas: `[{clienteNome, localTexto, principal}]`.
+ * O principal usa nomeDoCliente(a) e localDe(a); lista vazia quando não há local nem cliente em lugar nenhum.
+ * @param {object} a @returns {{clienteNome:string, localTexto:string, principal:boolean}[]}
+ */
+export function paradasDe(a) {
+  if (!a) return [];
+  const saida = [];
+  const local = localDe(a);
+  if (local || nomeDoCliente(a)) saida.push({ clienteNome: nomeDoCliente(a), localTexto: local, principal: true });
+  for (const p of (Array.isArray(a.paradas) ? a.paradas : [])) {
+    if (p && (p.localTexto || p.clienteNome)) saida.push({ clienteNome: String(p.clienteNome || ''), localTexto: String(p.localTexto || ''), principal: false });
+  }
+  return saida;
+}
+
+/**
+ * Os ids de quem vai no serviço: `responsaveis` mais os membros da equipe cadastrada (`equipeId`), sem repetir. Quem
+ * criou não entra por ter criado: no despacho, quem agenda não está na equipe.
+ * @param {object} a @returns {string[]}
+ */
+export function equipeDoServico(a) {
+  if (!a) return [];
+  const ids = (a.responsaveis || []).filter(Boolean);
+  const eq = a.equipeId ? colecaoViva('equipes').find((e) => e.id === a.equipeId) : null;
+  return util.unicos(ids.concat(eq ? (eq.membros || []) : []));
+}
+
+/**
+ * A equipe do serviço com o ciente de cada pessoa, para o cartão e o detalhe: quem criou e também vai não precisa dar
+ * ciente (`dispensa: true`, ele já sabe); os demais têm `ciente` verdadeiro e `quando` (ms) depois do toque.
+ * @param {object} a
+ * @returns {{usuarioId:string, nome:string, ciente:boolean, quando:number|null, dispensa:boolean}[]} na ordem de equipeDoServico
+ */
+export function cientesDe(a) {
+  const usuarios = colecaoViva('usuarios');
+  const marcados = new Map((a && Array.isArray(a.cientes) ? a.cientes : []).map((c) => [c.usuarioId, c.quando || 0]));
+  return equipeDoServico(a).map((id) => {
+    const u = usuarios.find((x) => x.id === id);
+    const dispensa = id === a.criadoPor;
+    return { usuarioId: id, nome: u ? nomeNaEquipe(u) : id, ciente: dispensa || marcados.has(id), quando: marcados.has(id) ? marcados.get(id) : null, dispensa };
+  });
 }
 
 /** Endereço curto do cadastro ("Meia Praia, Itapema, SC"), o local solto ou vazio. @param {object} a @returns {string} */
@@ -1692,14 +1976,30 @@ export function juntarNomes(nomes) {
 }
 
 /**
- * Quem vai, para o cartão e o detalhe (DIRECAO-3 4.2): primeiro nome de cada responsável cadastrado, e o texto livre
- * de `responsavelTexto` com "(não cadastrado)" no fim. "Cleibiane e Marcelo (não cadastrado)". Vazio sem ninguém.
+ * O nome de uma pessoa numa lista de equipe: o nome curto ("Ryan", "Ana Vitória"), ou os dois primeiros nomes quando o
+ * curto se repete entre as pessoas ativas ("João Vitor" e "João Marcelo"). É o que o cartão, a rota do carro e a linha
+ * Equipe da mensagem do grupo mostram, e o que o leitor casa de volta sem precisar perguntar quem é.
+ * @param {object|string} usuarioOuId @returns {string} vazio para pessoa desconhecida
+ */
+export function nomeNaEquipe(usuarioOuId) {
+  const usuarios = colecaoViva('usuarios');
+  const u = typeof usuarioOuId === 'string' ? usuarios.find((x) => x.id === usuarioOuId) : usuarioOuId;
+  if (!u || !u.nome) return '';
+  const curto = util.nomeCurto(u.nome);
+  const chave = util.normalizar(curto);
+  const repetido = usuarios.some((x) => x.id !== u.id && x.ativo && !x.contaCompartilhada && util.normalizar(util.nomeCurto(x.nome)) === chave);
+  return repetido ? String(u.nome).trim().split(/\s+/).slice(0, 2).join(' ') : curto;
+}
+
+/**
+ * Quem vai, para o cartão e o detalhe (DIRECAO-3 4.2): o nome de cada responsável cadastrado (nomeNaEquipe), e o texto
+ * livre de `responsavelTexto` com "(não cadastrado)" no fim. "Cleibiane e Marcelo (não cadastrado)". Vazio sem ninguém.
  * @param {object} a @returns {string}
  */
 export function nomeDosResponsaveis(a) {
   if (!a) return '';
   const usuarios = colecaoViva('usuarios');
-  const nomes = (a.responsaveis || []).map((id) => { const u = usuarios.find((x) => x.id === id); return u ? util.nomeCurto(u.nome) : ''; }).filter(Boolean);
+  const nomes = (a.responsaveis || []).map((id) => { const u = usuarios.find((x) => x.id === id); return u ? nomeNaEquipe(u) : ''; }).filter(Boolean);
   const texto = String(a.responsavelTexto || '').trim();
   if (texto) nomes.push(texto + ' (não cadastrado)');
   return juntarNomes(nomes);
@@ -1902,6 +2202,8 @@ const LEGIVEL = {
   perfil: rotuloPerfil,
   precisaVeiculo: (v) => ({ sim: 'Sim', nao: 'Não', opcional: 'Opcional' }[v] || v),
   periodo: (v) => (PERIODOS[v] || {}).rotulo || v,
+  quando: (v) => (QUANDOS[v] || {}).rotulo || v,
+  depoisDeId: (v) => { const a = colecaoViva('agendamentos').find((x) => x.id === v); return a ? [nomeDoServico(a), nomeDoCliente(a)].filter(Boolean).join(', ') : v; },
   origem: (v) => (ORIGENS[v] || {}).rotulo || ORIGENS_PRESENCA[v] || v,
   lugar: (v) => (LUGARES.find((l) => l.id === v) || {}).rotulo || v,
   registradoPor: nomeUsuario,
@@ -1981,19 +2283,34 @@ export function auditoriaDe(entidade, entidadeId) {
 /* Notificações                                                        */
 /* ------------------------------------------------------------------ */
 
+/* Janela em que um aviso de agenda comum é considerado repetição do aviso de equipe que acabou de sair para o mesmo serviço. */
+const JANELA_AVISO_REPETIDO_MS = 5000;
+
 /**
  * Cria notificação (6.11): remove inativos e o autor (salvo incluirAutor), aplica prefsNotif, grava se sobrar alguém, poda.
+ * Esquema 6: aceita `servicoId` e `pedeCiente` (o aviso de equipe, que a tela mostra com o botão "Ciente"). Quem acabou
+ * de receber um aviso com `pedeCiente` para o mesmo link não recebe, no mesmo instante, um segundo aviso de agenda
+ * ("Novo serviço", "Horário alterado"): um serviço, um aviso por pessoa.
+ * @param {{tipo:string, titulo?:string, texto?:string, para:string[], link?:string, acoes?:{rotulo:string, rota:string}[], ts?:number, incluirAutor?:boolean, servicoId?:string, pedeCiente?:boolean}} n
  * @returns {object|null}
  */
 export function notificar(n) {
   const autor = sessao.usuario();
   const tipo = TIPOS_NOTIFICACAO[n.tipo] ? n.tipo : 'sistema';
   const usuarios = colecaoViva('usuarios');
+  const jaAvisados = new Set();
+  if (tipo === 'agenda' && n.link && !n.pedeCiente) {
+    const limite = agora() - JANELA_AVISO_REPETIDO_MS;
+    for (const x of colecaoViva('notificacoes')) {
+      if (x.pedeCiente && x.link === n.link && (x.ts || 0) >= limite) for (const id of x.para || []) jaAvisados.add(id);
+    }
+  }
   const para = Array.from(new Set(n.para || [])).filter((id) => {
     const u = usuarios.find((x) => x.id === id);
     if (!u || !u.ativo) return false;
     if (!n.incluirAutor && autor && autor.id === id) return false;
     if (u.prefsNotif && u.prefsNotif[tipo] === false) return false;
+    if (jaAvisados.has(id)) return false;
     return true;
   });
   if (!para.length) return null;
@@ -2005,13 +2322,104 @@ export function notificar(n) {
     para,
     lidaPor: [],
     link: n.link || null,
-    acoes: Array.isArray(n.acoes) ? n.acoes.filter((x) => x && x.rotulo && x.rota) : []
+    acoes: Array.isArray(n.acoes) ? n.acoes.filter((x) => x && x.rotulo && x.rota) : [],
+    servicoId: n.servicoId || null,
+    pedeCiente: !!n.pedeCiente
   };
   return repo.transacao(() => {
     const gravada = repo.criar('notificacoes', doc);
     podarPorLimite('notificacoes', (repo.config().notificacoesMax) || 600);
     return gravada;
   });
+}
+
+/* ---- Esquema 6: o aviso para a equipe marcada (GRUPO-DEZ-2026 seção 5, item 1, Equipe) ---- */
+
+let avisoDeEquipeLigado = true;
+
+/**
+ * Roda `fn` sem o aviso automático de equipe (importação em lote, desfazer, teste). O que `fn` gravar não avisa
+ * ninguém; quem quiser avisar depois chama avisarEquipe. @param {Function} fn @returns {*} o retorno de fn
+ */
+export function semAvisoDeEquipe(fn) {
+  const antes = avisoDeEquipeLigado;
+  avisoDeEquipeLigado = false;
+  try { return fn(); } finally { avisoDeEquipeLigado = antes; }
+}
+
+/** "Instalação de trilhos, Larissa Pacheco, 15/12 às 08:30, Bongô": o serviço numa linha, para o texto do aviso. */
+function resumoDoServico(a) {
+  return [nomeDoServico(a), nomeDoCliente(a), textoDaData(a), nomeDoCarro(a)].filter(Boolean).join(', ');
+}
+
+/**
+ * Avisa a equipe de um serviço (o que substitui a menção com @ do grupo): uma notificação de agenda com
+ * `pedeCiente: true` e `servicoId`, para cada pessoa de equipeDoServico(a) que não é quem criou, que ainda não deu
+ * ciente e que não tem um aviso deste serviço ainda por ler. Quem está gravando (a sessão) nunca recebe. Serviço
+ * encerrado ou de data passada não avisa. É idempotente: chamar duas vezes não duplica (salvo `forcar`).
+ * Já é chamada sozinha a cada serviço criado e a cada edição que troca a equipe, o dia ou a hora (repo.criar e
+ * repo.atualizar); chame à mão só para reenviar.
+ * @param {object|string} agendamentoOuId
+ * @param {{para?:string[], motivo?:'novo'|'mudou', forcar?:boolean}} [opcoes] `para` limita a estes ids; `motivo` 'mudou'
+ *   troca o título para "Mudou o dia ou a hora"; `forcar` avisa de novo quem já tinha aviso por ler
+ * @returns {object|null} a notificação gravada, ou null quando não havia quem avisar
+ */
+export function avisarEquipe(agendamentoOuId, opcoes = {}) {
+  const a = typeof agendamentoOuId === 'string' ? colecaoViva('agendamentos').find((x) => x.id === agendamentoOuId) : agendamentoOuId;
+  if (!a || !a.id || STATUS_FINAIS.includes(a.status)) return null;
+  if (a.data && a.data < util.hojeISO()) return null;
+  const op = opcoes || {};
+  const deuCiente = new Set((Array.isArray(a.cientes) ? a.cientes : []).map((c) => c.usuarioId));
+  const porLer = new Set();
+  if (!op.forcar) {
+    for (const n of colecaoViva('notificacoes')) {
+      if (!n.pedeCiente || n.servicoId !== a.id) continue;
+      for (const id of n.para || []) if (!(n.lidaPor || []).includes(id)) porLer.add(id);
+    }
+  }
+  let para = equipeDoServico(a).filter((id) => id !== a.criadoPor && !deuCiente.has(id) && !porLer.has(id));
+  if (Array.isArray(op.para)) para = para.filter((id) => op.para.includes(id));
+  if (!para.length) return null;
+  const autor = sessao.usuario() || colecaoViva('usuarios').find((u) => u.id === a.criadoPor) || null;
+  const quem = autor ? util.nomeCurto(autor.nome) : '';
+  const mudou = op.motivo === 'mudou';
+  return notificar({
+    tipo: 'agenda',
+    titulo: mudou ? 'Mudou o dia ou a hora' : 'Serviço para você',
+    texto: (quem ? quem + (mudou ? ' mudou: ' : ' marcou você: ') : '') + resumoDoServico(a) + '. Toque em Ciente.',
+    para, link: '#/servico/' + a.id, acoes: [{ rotulo: 'Abrir serviço', rota: '#/servico/' + a.id }],
+    servicoId: a.id, pedeCiente: true
+  });
+}
+
+/** Depois de gravar um agendamento: serviço novo avisa a equipe; edição avisa quem entrou, ou todos quando o dia ou a hora mudam. */
+function aoGravarAgendamento(antes, depois) {
+  if (!avisoDeEquipeLigado || !iniciado) return;
+  try {
+    if (!antes) { avisarEquipe(depois); return; }
+    if (antes.data !== depois.data || antes.horaInicio !== depois.horaInicio) { avisarEquipe(depois, { motivo: 'mudou', forcar: true }); return; }
+    const jaEstavam = new Set(equipeDoServico(antes));
+    const entraram = equipeDoServico(depois).filter((id) => !jaEstavam.has(id));
+    if (entraram.length) avisarEquipe(depois, { para: entraram });
+  } catch (e) { console.error('Aviso de equipe falhou', e); }
+}
+
+/**
+ * Tira da frente os avisos de equipe de um serviço para uma pessoa (marca como lidos). É o que marcarCiente faz depois
+ * de gravar o ciente. @param {string} servicoId @param {string} userId
+ */
+export function lerAvisosDeEquipe(servicoId, userId) {
+  let mudou = false;
+  for (const n of colecaoViva('notificacoes')) {
+    if (!n.pedeCiente || n.servicoId !== servicoId) continue;
+    if (!(n.para || []).includes(userId) || (n.lidaPor || []).includes(userId)) continue;
+    n.lidaPor = (n.lidaPor || []).concat(userId);
+    n.alteradoEm = agora();
+    n.versao = (n.versao || 0) + 1;
+    enfileirar('atualizar', 'notificacoes', n.id, copia(n));
+    mudou = true;
+  }
+  if (mudou) marcarSuja('notificacoes');
 }
 
 /** @param {string} userId @returns {object[]} mais recentes primeiro */

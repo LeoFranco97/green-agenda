@@ -38,7 +38,8 @@ const ROTA_LOGIN = '#/entrar';
    texto meio digitado somem debaixo da mão.
    #/registrar entrou em 22/09/2026 (DIRECAO-2 8.1 e lote 4, item 4): é a única
    porta de criação, e é onde a pessoa passa mais tempo de pé, com o teclado
-   aberto. #/agendar e #/agendar/:tipo continuam na lista porque ainda
+   aberto. Desde 15/12/2026 a interface a chama de "Agendar serviço"; a rota
+   continua a mesma, porque há link antigo para ela. #/agendar e #/agendar/:tipo continuam na lista porque ainda
    respondem, redirecionando para cá, e uma re-renderização no meio do
    redirecionamento é exatamente o que não pode acontecer. */
 const ROTAS_FORMULARIO = ['#/registrar', '#/agendar', '#/agendar/:tipo', '#/servico/novo', '#/servico/:id/editar', '#/servico/:id/reagendar'];
@@ -170,8 +171,8 @@ function destinoValido(rota) {
  * A agenda real da empresa é um grupo de conversa, e quem abre o app está
  * fazendo o que fazia no grupo: ver o que está acontecendo hoje, e só depois
  * registrar. Serviços agendados continua sendo a lista dos outros dias, e
- * #/registrar é o destino do botão primário, do FAB e do atalho N, os três por
- * ui.rotaRegistrar. Enquanto #/hoje não estiver registrada, o recuo é o
+ * #/registrar é o destino do botão Agendar (barra inferior no celular, barra
+ * lateral no desktop) e do atalho N, todos por ui.rotaRegistrar. Enquanto #/hoje não estiver registrada, o recuo é o
  * endereço anterior, que redireciona para cá de qualquer forma.
  * @param {object} usuario @param {number} [largura] sem uso, mantido pela assinatura @returns {string} rota
  */

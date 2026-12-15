@@ -849,3 +849,421 @@ button.grade-cab-col:hover { background: var(--fundo-2); cursor: pointer; }
   .mes-cab { padding: 6px 8px; }
   .fita-semana { display: none; }
 }
+
+/* ==================================================================
+   Carros: o dia de cada carro
+   (docs/redesign/GRUPO-DEZ-2026.md, 4.3 e seção 5, item 3)
+   ================================================================== */
+
+/* Prefixo carros-. A tela é montada por telaCarros, em src/agenda.js: um
+   cartão por carro da frota no dia escolhido, com a rota em ordem, a equipe de
+   cada trecho (o mesmo sinal de ciente do cartão de Hoje, .feed-item-equipe em
+   css/hoje.css), as caronas, quando o carro está livre e "Agendar neste carro".
+   Celular e tablet: cartões empilhados, resumo à vista e a rota abre no toque.
+   Desktop: uma coluna por carro, lado a lado, sempre abertas. Nenhuma cor
+   nasce aqui: a do carro vem de .carro-N e a do estado de .status-*, as duas
+   em css/componentes.css. */
+
+/* ---- Navegação de datas: Hoje e Amanhã em destaque ---- */
+
+.carros-nav {
+  display: flex;
+  align-items: center;
+  gap: var(--e2);
+  min-height: 48px;
+}
+/* O par Hoje e Amanhã é o controle principal: quase tudo no grupo é marcado
+   para o dia seguinte. O dia escolhido fica cheio, em oliva. Desenho de 36 px
+   com alvo de toque de 44, pela área invisível do ::after. */
+.carros-dias {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  height: 36px;
+  padding: 2px;
+  border: 1px solid var(--borda-forte);
+  border-radius: var(--r-pill);
+  background: var(--card);
+}
+.carros-dia {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  height: 30px;
+  padding: 0 14px;
+  border: 0;
+  border-radius: var(--r-pill);
+  background: transparent;
+  color: var(--texto-2);
+  font: inherit;
+  font-size: var(--t-14);
+  font-weight: 600;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.carros-dia::after {
+  content: "";
+  position: absolute;
+  inset: -7px 0;
+}
+.carros-dia:hover {
+  color: var(--texto);
+}
+.carros-dia[aria-pressed="true"] {
+  background: var(--acao);
+  color: var(--acao-texto);
+}
+.carros-nav-data {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  margin-left: auto;
+}
+/* Setas de 36 px de largura e 44 de altura: em 375 px a faixa tem 343 px para
+   o par de atalhos, as duas setas e a data, e 44 de largura não fecharia. */
+.carros-nav-data .btn-icone {
+  width: 36px;
+  height: 44px;
+  border-radius: var(--r-s);
+}
+.carros-nav-rotulo {
+  min-height: 44px;
+  padding: 0 var(--e1);
+  border: 0;
+  border-radius: var(--r-s);
+  background: none;
+  color: var(--texto);
+  font: inherit;
+  font-size: var(--t-14);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.carros-nav-rotulo:hover {
+  background: var(--fundo-2);
+}
+
+/* ---- A lista de carros ---- */
+
+.carros {
+  padding-top: var(--e3);
+}
+.carros-resumo {
+  max-width: none;
+}
+.carros-lista {
+  display: flex;
+  flex-direction: column;
+  gap: var(--e3);
+}
+.carros-carro {
+  display: flex;
+  flex-direction: column;
+  gap: var(--e2);
+  min-width: 0;
+  padding: var(--e4);
+  border: 1px solid var(--borda);
+  border-radius: var(--r-m);
+  background: var(--card);
+}
+.carros-cab {
+  display: flex;
+  align-items: center;
+  gap: var(--e3);
+}
+.carros-cab-texto {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+.carros-nome {
+  margin: 0;
+  font-size: var(--t-20);
+  font-weight: 700;
+  line-height: 1.2;
+  color: var(--texto);
+  font-variant-numeric: tabular-nums;
+}
+.carros-contagem {
+  margin: 2px 0 0;
+  font-size: var(--t-13);
+  line-height: 1.3;
+  color: var(--texto-2);
+  font-variant-numeric: tabular-nums;
+}
+/* A resposta da tela ("está livre?") em uma frase, logo abaixo do nome. */
+.carros-livre {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  margin: 0;
+  font-size: var(--t-14);
+  font-weight: 600;
+  line-height: 1.35;
+  color: var(--texto);
+  font-variant-numeric: tabular-nums;
+}
+.carros-livre .icone {
+  flex: none;
+  margin-top: 2px;
+  color: var(--ok);
+}
+.carros-carro[data-estado="cheio"] .carros-livre,
+.carros-carro[data-estado="fechado"] .carros-livre,
+.carros-carro[data-estado="indisponivel"] .carros-livre {
+  font-weight: 400;
+  color: var(--texto-2);
+}
+.carros-carro[data-estado="cheio"] .carros-livre .icone,
+.carros-carro[data-estado="fechado"] .carros-livre .icone,
+.carros-carro[data-estado="indisponivel"] .carros-livre .icone {
+  color: var(--texto-3);
+}
+/* Com a rota fechada, os horários dela em uma linha: "08:30 · Manhã · Depois das 17:30". */
+.carros-digest {
+  margin: 0;
+  font-size: var(--t-13);
+  line-height: 1.4;
+  color: var(--texto-2);
+  font-variant-numeric: tabular-nums;
+}
+
+/* ---- A rota, em ordem ---- */
+
+.carros-rota,
+.carros-caronas {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.carros-rota {
+  border-top: 1px solid var(--borda);
+}
+.carros-trecho {
+  border-bottom: 1px solid var(--borda);
+}
+.carros-trecho-corpo {
+  display: grid;
+  grid-template-columns: 28px minmax(0, 1fr);
+  column-gap: var(--e2);
+  align-items: start;
+  width: 100%;
+  min-height: 44px;
+  padding: var(--e3) 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.carros-trecho-corpo:hover .carros-trecho-nome {
+  text-decoration: underline;
+}
+.carros-trecho-ordem {
+  font-size: var(--t-13);
+  font-weight: 700;
+  line-height: 1.4;
+  color: var(--texto-3);
+  font-variant-numeric: tabular-nums;
+}
+.carros-trecho-texto {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+.carros-trecho-quando {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px var(--e2);
+  font-size: var(--t-13);
+  font-weight: 600;
+  line-height: 1.4;
+  color: var(--texto);
+  font-variant-numeric: tabular-nums;
+}
+/* O estado é um ponto na cor do status e o rótulo em --texto-2: o dourado do
+   "Em andamento" nunca vira texto. */
+.carros-trecho-estado {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-weight: 400;
+  color: var(--texto-2);
+}
+.carros-trecho-estado::before {
+  content: "";
+  flex: none;
+  width: 7px;
+  height: 7px;
+  border-radius: var(--r-pill);
+  background: var(--cor-status, var(--texto-3));
+}
+.carros-trecho-estado:has(.icone)::before {
+  display: none;
+}
+.carros-trecho-estado .icone {
+  color: var(--st-concluido);
+}
+.carros-trecho-estado.status-nao-realizado {
+  color: var(--st-nao-realizado);
+}
+.carros-trecho-nome {
+  font-size: var(--t-16);
+  font-weight: 600;
+  line-height: 1.3;
+  color: var(--texto);
+  overflow-wrap: anywhere;
+}
+/* Cliente e local quebram em vez de cortar: na coluna estreita do desktop o
+   endereço cortado no meio é o defeito, e cada parada tem a sua linha. */
+.carros-trecho-local {
+  font-size: var(--t-14);
+  line-height: 1.35;
+  color: var(--texto-2);
+  overflow-wrap: anywhere;
+}
+.carros-trecho .feed-item-equipe {
+  margin-top: 2px;
+  font-size: var(--t-13);
+  line-height: 1.4;
+  color: var(--texto-2);
+}
+/* Trecho encerrado continua na rota, na posição dele, mas recua. */
+.carros-trecho-encerrado .carros-trecho-nome,
+.carros-trecho-encerrado .carros-trecho-quando {
+  color: var(--texto-2);
+}
+
+/* Quem pega carona naquele trecho: recuado sob o trecho, em fundo neutro. */
+.carros-caronas {
+  margin: 0 0 var(--e3) 36px;
+}
+.carros-caronas-soltas {
+  margin-left: 0;
+  margin-bottom: 0;
+}
+.carros-caronas > li + li {
+  margin-top: var(--e1);
+}
+.carros-carona {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--e2);
+  width: 100%;
+  min-height: 44px;
+  padding: var(--e2) var(--e3);
+  border: 0;
+  border-radius: var(--r-s);
+  background: var(--fundo-2);
+  color: var(--texto);
+  font: inherit;
+  font-size: var(--t-13);
+  line-height: 1.4;
+  text-align: left;
+  cursor: pointer;
+}
+.carros-carona:hover {
+  background: var(--fundo-3);
+}
+.carros-carona .icone {
+  flex: none;
+  margin-top: 1px;
+  color: var(--texto-2);
+}
+.carros-carona-texto {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+.carros-carona-quem {
+  font-weight: 600;
+}
+.carros-carona-servico {
+  color: var(--texto-2);
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+
+/* ---- Ações do cartão ---- */
+
+.carros-acoes {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--e1) var(--e2);
+  margin-top: var(--e1);
+}
+.carros-agendar {
+  min-height: 44px;
+}
+.carros-alternar {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 44px;
+  margin-left: auto;
+  padding: 0 var(--e2);
+  border: 0;
+  border-radius: var(--r-s);
+  background: none;
+  color: var(--acao);
+  font: inherit;
+  font-size: var(--t-14);
+  font-weight: 600;
+  cursor: pointer;
+}
+.carros-alternar:hover {
+  background: var(--fundo-2);
+}
+
+/* ---- Desktop: uma coluna por carro ---- */
+
+@media (min-width: 1024px) {
+  /* A tela usa a largura toda do conteúdo. Conta para os cinco carros da
+     frota: em 1280 px de janela sobram 976 de conteúdo, e cinco colunas de
+     184 px com quatro medianizes de 12 fecham em 968; em 1440 cada coluna tem
+     217. Abaixo de 1280 a coluna para em 184 px e a fila rola para o lado, em
+     vez de espremer o endereço. O seletor repete o id para vencer a trava de
+     1040 px de css/base.css, como o quadro faz. */
+  #conteudo:not(.sem-margem) > .carros {
+    max-width: none;
+  }
+  .carros-lista {
+    display: grid;
+    grid-auto-flow: column;
+    grid-auto-columns: minmax(184px, 1fr);
+    align-items: start;
+    gap: var(--e3);
+    overflow-x: auto;
+    padding-bottom: var(--e2);
+  }
+  /* Poucos carros não esticam até virar faixa: a coluna para em 360 px. */
+  .carros-lista[data-carros="3"],
+  .carros-lista[data-carros="2"],
+  .carros-lista[data-carros="1"] {
+    grid-auto-columns: minmax(184px, 360px);
+  }
+  .carros-carro {
+    padding: var(--e3);
+  }
+  /* Na coluna de 184 px o texto tem 160: o botão ocupa a largura toda, sem o
+     ícone e em 13 px, para "Agendar neste carro" caber com folga. */
+  .carros-agendar {
+    width: 100%;
+    padding: 0 var(--e2);
+    font-size: var(--t-13);
+  }
+  .carros-agendar .icone {
+    display: none;
+  }
+  .carros-nav {
+    min-height: 44px;
+  }
+  .carros-nav-data {
+    margin-left: var(--e3);
+  }
+}

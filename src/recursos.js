@@ -1295,7 +1295,7 @@ export function telaTipos(ctx) {
       '</div>'
   });
   const html = '<div class="col-900">' + (tipos.length
-    ? '<p class="disp-bloco-nota">O link de um tipo abre o Registrar já com aquele serviço escolhido. Serve para mandar no WhatsApp da equipe.</p>' +
+    ? '<p class="disp-bloco-nota">O link de um tipo abre a tela de agendar já com aquele serviço escolhido. Serve para mandar no WhatsApp da equipe.</p>' +
       '<div class="tipos-grade">' + tipos.map(cartao).join('') + '</div>'
     : ui.estadoVazio({ icone: 'lista', titulo: 'Nenhum tipo de serviço', acao: { rotulo: 'Novo tipo', acao: 'novo' } })) + '</div>';
   ui.renderizar(alvo, html, (raiz) => {
@@ -1375,7 +1375,7 @@ export function formTipo(ctx) {
       /* Regras de agendamento (DIRECAO 3.6 e 4.2 a 4.6): campo vazio herda da Disponibilidade. */
       '<div class="form-bloco"><h2 class="form-bloco-titulo">Regras de agendamento</h2>' +
         '<p class="disp-bloco-nota">Deixe vazio para seguir o que está em Disponibilidade. O que estiver aqui vale só para este tipo.</p>' +
-        campoTexto('duracoesExtras', 'Outras durações (min)', f.duracoesExtras, { ajuda: 'Separadas por vírgula. Aparecem como escolha no Registrar, ex.: 90, 180', atributos: 'inputmode="numeric" placeholder="90, 180"' }) + slotErro('duracoesExtras') +
+        campoTexto('duracoesExtras', 'Outras durações (min)', f.duracoesExtras, { ajuda: 'Separadas por vírgula. Aparecem como escolha na tela de agendar, ex.: 90, 180', atributos: 'inputmode="numeric" placeholder="90, 180"' }) + slotErro('duracoesExtras') +
         '<div class="linha-campos">' +
           campoTexto('incrementoMin', 'Incremento dos horários (min)', f.incrementoMin, { tipo: 'number', atributos: 'min="5" step="5" inputmode="numeric"' }) +
           campoTexto('limiteDia', 'Limite por dia', f.limiteDia, { tipo: 'number', ajuda: 'Quantos serviços deste tipo cabem no dia', atributos: 'min="1" step="1" inputmode="numeric"' }) +
@@ -1579,7 +1579,7 @@ function paramsHTML(f) {
     campo('folgaAntesMin', 'Folga antes (min)', p.folgaAntesMin, 'Tempo vazio exigido antes do serviço, para o deslocamento.') +
     campo('folgaDepoisMin', 'Folga depois (min)', p.folgaDepoisMin, 'Tempo vazio exigido depois, para o carro e a equipe chegarem ao próximo.') +
     campo('antecedenciaMinMin', 'Antecedência mínima (min)', p.antecedenciaMinMin, 'Abaixo disso o horário aparece com aviso, e a loja ainda pode agendar.') +
-    campo('janelaDias', 'Janela de agendamento (dias)', p.janelaDias, 'Até onde o calendário do Registrar avança.') +
+    campo('janelaDias', 'Janela de agendamento (dias)', p.janelaDias, 'Até onde o calendário da tela de agendar avança.') +
     campo('slotMin', 'Incremento dos horários (min)', p.slotMin, 'De quanto em quanto tempo a coluna de horários oferece início.') +
     campo('horaCorteAmanha', 'Hora de corte para amanhã', p.horaCorteAmanha, 'Depois dela, o formulário já sugere o dia seguinte.', 'hora') +
     campo('atrasoInicioMin', 'Atraso de início (min)', p.atrasoInicioMin, 'A partir de quanto tempo o serviço aparece como atrasado.') +
@@ -2960,6 +2960,9 @@ export function telaConta(ctx) {
     interruptor('atalhos', ui.atalhos.ativos(), 'Atalhos de uma tecla', 'Letras como N e M agem quando nenhum campo de texto está em foco. Esc e Tab valem sempre.') +
     '<div class="atalhos-lista"' + (ui.atalhos.ativos() ? '' : ' data-desligados') + '>' + ui.atalhos.listar().map((a) => '<kbd class="tecla">' + esc(a.tecla) + '</kbd><span>' + esc(a.descricao) + '</span>').join('') + '</div>') : '';
   const links = [];
+  /* O Calendário saiu da barra inferior em 15/12/2026 (GRUPO-DEZ-2026, seção 5): no celular e no tablet o caminho
+     até ele é este; no desktop ele continua na barra lateral, menos para o perfil campo, que não o tem lá. */
+  if (!desktop || usuario.perfil === 'campo') links.push({ rota: '#/agenda', icone: 'calendario', titulo: 'Calendário', sub: usuario.perfil === 'campo' ? 'Dia e semana' : 'Dia, semana e mês' });
   if (dados.pode('auditoria', usuario)) links.push({ rota: '#/auditoria', icone: 'historico', titulo: 'Auditoria', sub: 'Quem fez o quê e quando' });
   if (dados.pode('cadastros', usuario) || dados.pode('usuarios', usuario)) links.push({ rota: '#/cadastros', icone: 'engrenagem', titulo: 'Cadastros', sub: 'Tipos, horários e usuários' });
   if (dados.pode('verRecursos', usuario)) links.push({ rota: '#/recursos/veiculos', icone: 'caminhao', titulo: 'Recursos', sub: 'Veículos, equipes e pessoas' });
