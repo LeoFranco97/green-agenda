@@ -13,8 +13,12 @@
    Nunca devolve index.html para requisição que não seja de navegação.
    VERSAO é escrita à mão a cada deploy. */
 
-const VERSAO = 'green-agenda-v12';
-/* -v12 desde 15/12/2026: a aba Visão geral (docs/redesign/VISAO-GERAL.md).
+const VERSAO = 'green-agenda-v13';
+/* -v13 desde 15/12/2026: segunda publicação da Visão geral no mesmo dia, depois
+   de ver a tela com os dados do dono: rótulo ancorado pela direita com limite
+   de largura e linha de apoio dos números em duas linhas abaixo de 1280 px.
+   Nenhum arquivo novo no pré-cache.
+   -v12 desde 15/12/2026: a aba Visão geral (docs/redesign/VISAO-GERAL.md).
    css/visao.css e src/visao.js entraram no pré-cache.
    -v11 desde 15/12/2026: ajustes do teste com as mensagens reais do grupo
    (GRUPO-DEZ-2026.md, seção 6): autoria e equipe ao colar, opção de gravar os
