@@ -13,7 +13,7 @@
    Nunca devolve index.html para requisição que não seja de navegação.
    VERSAO é escrita à mão a cada deploy. */
 
-const VERSAO = 'green-agenda-v9';
+const VERSAO = 'green-agenda-v10';
 /* -v9 desde 15/12/2026: esquema 6 e a rodada do grupo de dezembro
    (docs/redesign/GRUPO-DEZ-2026.md): tela de agendar no modelo do grupo, tela
    Carros, ciente, fechar o dia e o botão Agendar na barra inferior. Nenhum
