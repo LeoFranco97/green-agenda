@@ -195,16 +195,48 @@ function capNoServico(cap, agendamento, usuario) {
   return { ok: true };
 }
 
+/** O que quem agendou pode marcar sem a capacidade statusCampo (16/12/2026): fechar o serviço, nada do meio. */
+const FECHAMENTOS_DE_QUEM_AGENDOU = ['concluido', 'nao_realizado'];
+
 /**
- * Verifica tabela, capacidade (com modificadores 'meus', 'ateConfirmado') e a regra data <= hoje.
+ * Quem agendou pode fechar (pedido do dono, 16/12/2026): quem criou o serviço ou colou a mensagem do grupo
+ * (dados.agendouServico), mesmo sem a capacidade statusCampo, marca Concluído e Não realizado. "A caminho", "Em
+ * andamento" e voltar continuam com quem tem statusCampo. A única exceção é a passagem: para chegar a Concluído a
+ * partir de A realizar a tabela passa por em_andamento, e essa passagem vale só quando o destino pedido (`rumo`) é
+ * concluido, dentro da mesma transação de aplicarStatusSimples; sozinha, nunca.
+ * @param {object} a @param {string} para @param {object} u @param {string[]} [rumo] os status de destino da cadeia
+ * @returns {boolean}
+ */
+function fechaComoQuemAgendou(a, para, u, rumo) {
+  if (!a || !u || !dados.agendouServico(a, u) || !dados.vePorArea(a, u)) return false;
+  if (FECHAMENTOS_DE_QUEM_AGENDOU.includes(para)) return true;
+  return para === 'em_andamento' && a.status !== 'concluido' && Array.isArray(rumo) && rumo.includes('concluido');
+}
+
+/**
+ * Fecha o serviço só por ter agendado (16/12/2026): agendou e não tem statusCampo neste serviço. É quando o detalhe
+ * mostra o bloco "Fechar o serviço", porque o botão de próximo passo não aparece para essa pessoa.
+ * @param {object} a @param {object} u @returns {boolean}
+ */
+export function fechaPorTerAgendado(a, u) {
+  if (!a || !u || !statusAtivo(a.status)) return false;
+  return dados.agendouServico(a, u) && dados.vePorArea(a, u) && !capNoServico('statusCampo', a, u).ok;
+}
+
+/**
+ * Verifica tabela, capacidade (com modificadores 'meus', 'ateConfirmado') e a regra data <= hoje. Quem agendou fecha
+ * sem statusCampo (fechaComoQuemAgendou).
  * @param {object} agendamento @param {string} para @param {object} usuario
+ * @param {{rumo?:string[]}} [opcoes] `rumo`: os status de destino da cadeia que está sendo montada (menorCadeia e
+ *   caminhoSimples), para liberar a passagem por em_andamento de quem agendou a caminho de Concluído
  * @returns {{ok:boolean, motivo?:string, exige?:string|null}}
  */
-export function podeTransitar(agendamento, para, usuario) {
+export function podeTransitar(agendamento, para, usuario, opcoes) {
   if (!agendamento || !usuario) return { ok: false, motivo: 'Serviço ou usuário ausente' };
   const regra = (TRANSICOES[agendamento.status] || []).find((t) => t.para === para);
   if (!regra) return { ok: false, motivo: 'Transição não permitida a partir de ' + ((dados.STATUS[agendamento.status] || {}).rotulo || agendamento.status).toLowerCase() };
-  const cap = capNoServico(regra.cap, agendamento, usuario);
+  let cap = capNoServico(regra.cap, agendamento, usuario);
+  if (!cap.ok && regra.cap === 'statusCampo' && fechaComoQuemAgendou(agendamento, para, usuario, opcoes && opcoes.rumo)) cap = { ok: true };
   if (!cap.ok) return { ok: false, motivo: cap.motivo, exige: regra.exige };
   if ((regra.exige === 'dataAteHoje' || para === 'nao_realizado') && agendamento.data > util.hojeISO()) {
     return { ok: false, motivo: 'Só é possível marcar como não realizado a partir da data do serviço', exige: regra.exige };
@@ -313,7 +345,7 @@ function menorCadeia(a, alvos, preferido, usuario, opcoes) {
       for (const regra of TRANSICOES[atual] || []) {
         if (vistos.has(regra.para)) continue;
         const simulado = Object.assign({}, a, { status: atual });
-        if (!podeTransitar(simulado, regra.para, usuario).ok) continue;
+        if (!podeTransitar(simulado, regra.para, usuario, { rumo: alvos }).ok) continue;
         if (!aceita(regra)) { if (alvos.includes(regra.para) && !exigido) exigido = regra.exige; continue; }
         const novo = caminho.concat(regra.para);
         if (alvos.includes(regra.para)) { chegaram.push(novo); continue; }
@@ -350,7 +382,7 @@ export function caminhoSimples(a, u, chave) {
     for (const de of nivel) {
       for (const regra of TRANSICOES[de] || []) {
         if (vistos.has(regra.para)) continue;
-        const r = podeTransitar(Object.assign({}, a, { status: de }), regra.para, u);
+        const r = podeTransitar(Object.assign({}, a, { status: de }), regra.para, u, { rumo: alvos });
         if (!r.ok) { if (alvos.includes(regra.para) && !motivo) motivo = r.motivo || ''; continue; }
         if (alvos.includes(regra.para)) return { ok: true, atual: false, exige: regra.exige || null, motivo: '' };
         if (regra.exige) continue;
@@ -2290,10 +2322,10 @@ export function posicaoNaRota(agendamentoOuId) {
   };
 }
 
-/** Quem pode mexer na ordem: quem reordena rota, quem edita o serviço ou quem criou. Sem usuário (uso interno), passa. */
+/** Quem pode mexer na ordem: quem reordena rota, quem edita o serviço ou quem agendou (criou ou colou). Sem usuário (uso interno), passa. */
 function podeMexerNaRota(a, u) {
   if (!u) return true;
-  return capNoServico('reordenarRota', a, u).ok || capNoServico('editarServico', a, u).ok || a.criadoPor === u.id;
+  return capNoServico('reordenarRota', a, u).ok || capNoServico('editarServico', a, u).ok || dados.agendouServico(a, u);
 }
 
 /**
@@ -2421,7 +2453,7 @@ export function pendentesDeCiente(usuarioId) {
  * resolve com um toque: concluir ou não realizado (aplicarStatusSimples) ou passarParaAmanha.
  * @param {string} [iso] padrão: hoje
  * @param {{diasAtras?:number, usuario?:object, soMeus?:boolean}} [opcoes] `diasAtras` 0 devolve só os do dia; `soMeus`
- *   (com `usuario`) fica só com os que a pessoa criou ou em que está na equipe
+ *   (com `usuario`) fica só com os que a pessoa agendou (criou ou colou) ou em que está na equipe
  * @returns {object[]} do mais antigo para o mais novo, por hora
  */
 export function servicosParaFecharODia(iso, opcoes = {}) {
@@ -2429,7 +2461,7 @@ export function servicosParaFecharODia(iso, opcoes = {}) {
   const op = opcoes || {};
   const atras = op.diasAtras == null ? 7 : Math.max(0, Number(op.diasAtras) || 0);
   let lista = dados.agendamentosEntre(util.addDias(dia, -atras), dia).filter((a) => statusAtivo(a.status));
-  if (op.soMeus && op.usuario) lista = lista.filter((a) => a.criadoPor === op.usuario.id || expandirPessoas(a).has(op.usuario.id));
+  if (op.soMeus && op.usuario) lista = lista.filter((a) => dados.agendouServico(a, op.usuario) || expandirPessoas(a).has(op.usuario.id));
   return lista.sort(ordemDataHora);
 }
 
@@ -2438,6 +2470,16 @@ function proximoDiaAberto(iso) {
   let d = util.addDias(iso, 1);
   for (let n = 0; n < 14 && diaFechado(d); n++) d = util.addDias(d, 1);
   return d;
+}
+
+/**
+ * Quem pode "Passar para amanhã": quem reagenda, quem muda o status do serviço ou quem o agendou (criou ou colou do
+ * grupo, dados.agendouServico). Serve para a faixa Fechar o dia e o detalhe travarem o botão antes do toque.
+ * @param {object} a @param {object} u @returns {boolean}
+ */
+export function podePassarParaAmanha(a, u) {
+  if (!a || !u || !statusAtivo(a.status)) return false;
+  return capNoServico('reagendar', a, u).ok || capNoServico('statusCampo', a, u).ok || (dados.agendouServico(a, u) && dados.vePorArea(a, u));
 }
 
 /**
@@ -2458,9 +2500,7 @@ export function passarParaAmanha(id, usuario) {
   const falha = (erro) => ({ ok: false, erro, agendamento: a, antes: a, conflitos: [], notificar: nada });
   if (!a) return falha('Serviço não encontrado');
   if (!statusAtivo(a.status)) return falha('Este serviço já foi encerrado');
-  if (u && !capNoServico('reagendar', a, u).ok && !capNoServico('statusCampo', a, u).ok && a.criadoPor !== u.id) {
-    return falha('Você não tem permissão para passar este serviço para amanhã');
-  }
+  if (u && !podePassarParaAmanha(a, u)) return falha('Você não tem permissão para passar este serviço para amanhã');
   const hoje = util.hojeISO();
   const destino = proximoDiaAberto(a.data > hoje ? a.data : hoje);
   let quando = dados.quandoDe(a);

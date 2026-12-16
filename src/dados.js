@@ -520,6 +520,13 @@ function comLugarGalpao(config) {
  */
 export const AGENDAMENTO_V6_PADRAO = { quando: 'hora', paradas: [], carona: null, cientes: [], depoisDeId: null, ordemRota: null };
 
+/**
+ * Quem colou a mensagem do grupo (16/12/2026): `coladoPor` guarda o id de quem usou "Colar do WhatsApp" ou "Escrever
+ * como no grupo"; nos demais casos é null. Serviço antigo sem o campo vale como null, e nada sobe a versão do esquema:
+ * o padrão entra só no documento novo (comCamposAtuais) e toda leitura trata ausente como null.
+ */
+export const AGENDAMENTO_COLADO_PADRAO = { coladoPor: null };
+
 /** Campo que todo veículo ganhou na v6: `apelidos`, as formas que o grupo escreve e o leitor casa ("bongo", "a 02"). */
 export const VEICULO_V6_PADRAO = { apelidos: [] };
 
@@ -625,7 +632,7 @@ function equipeV6(usuarios) {
 function comCamposAtuais(colecao, doc) {
   if (colecao === 'tipos') return migrarTipoV1(doc || {});
   if (colecao === 'agendamentos') {
-    const novo = Object.assign({ notaInterna: '', mensagensEnviadas: [], origem: 'loja' }, AGENDAMENTO_V3_PADRAO, AGENDAMENTO_V4_PADRAO, AGENDAMENTO_V6_PADRAO, doc);
+    const novo = Object.assign({ notaInterna: '', mensagensEnviadas: [], origem: 'loja' }, AGENDAMENTO_V3_PADRAO, AGENDAMENTO_V4_PADRAO, AGENDAMENTO_V6_PADRAO, AGENDAMENTO_COLADO_PADRAO, doc);
     if (novo.periodo !== 'hora' && (!doc || doc.horaAproximada === undefined)) novo.horaAproximada = true;
     return acertarAgendamento(novo, { quando: !!(doc && QUANDOS[doc.quando]) });
   }
@@ -1858,6 +1865,20 @@ export function areaDoServico(agendamento) {
   return util.unicos(setoresDe(autor).slice());
 }
 
+/**
+ * Quem agendou o serviço, para ver, abrir e mexer (16/12/2026): quem o criou (`criadoPor`, que na mensagem colada é o
+ * remetente) ou quem colou a mensagem do grupo (`coladoPor`). Quem colou conta como quem agendou em todas as
+ * permissões, mas o "agendado por" mostrado continua sendo o remetente.
+ * @param {object} agendamento @param {object|string} [usuario] o usuário ou o id; padrão: a sessão
+ * @returns {boolean}
+ */
+export function agendouServico(agendamento, usuario) {
+  const a = agendamento;
+  const id = typeof usuario === 'string' ? usuario : (usuarioOuSessao(usuario) || {}).id;
+  if (!a || !id) return false;
+  return a.criadoPor === id || (a.coladoPor || null) === id;
+}
+
 /** Gerência para a regra de ver (16/12/2026): quem tem a capacidade visaoGeral (ou verTudo). Vê tudo, em todas as telas. */
 export function ehGerencia(usuario) {
   const u = usuarioOuSessao(usuario);
@@ -1872,7 +1893,7 @@ export function ehGerencia(usuario) {
  * Calendário, Serviços agendados, Carros, Fechar o dia, Visão geral), para abrir o detalhe e para as notificações.
  * - Gerência (ehGerencia: admin, diretor, gerente e supervisor) vê tudo.
  * - Os demais veem a sua área: o serviço cuja areaDoServico cruza os setores da pessoa, mais aquele em que ela está
- *   na equipe, mais o que ela mesma agendou.
+ *   na equipe, mais o que ela mesma agendou ou colou do grupo (agendouServico).
  * Ver não é mexer: editar e mudar status continuam em `visivel` e nas capacidades do perfil.
  * @param {object} agendamento @param {object} [usuario] padrão: a sessão
  * @returns {boolean}
@@ -1881,7 +1902,7 @@ export function vePorArea(agendamento, usuario) {
   const u = usuarioOuSessao(usuario);
   if (!u || !agendamento) return false;
   if (ehGerencia(u)) return true;
-  if (agendamento.criadoPor && agendamento.criadoPor === u.id) return true;
+  if (agendouServico(agendamento, u)) return true;
   if (pessoaNoServico(agendamento, u.id)) return true;
   const meus = u.setores || [];
   return meus.length > 0 && areaDoServico(agendamento).some((s) => meus.includes(s));
@@ -1890,7 +1911,7 @@ export function vePorArea(agendamento, usuario) {
 /**
  * A regra de MEXER (2.3, revista em 16/12/2026): quem pode editar, mudar status, cancelar e reagendar, sempre junto
  * das capacidades do perfil. verTudo mexe em tudo; verSetores mexe no serviço cuja areaDoServico cruza os setores
- * dele, ou em que está; o perfil campo só no que ele está. Antes, serviço sem setor era de todos com verSetores; agora
+ * dele, ou em que está; o perfil campo só no que ele está. Quem agendou ou colou (agendouServico) também entra. Antes, serviço sem setor era de todos com verSetores; agora
  * ele tem a área de quem está nele (ou de quem agendou). A supervisora (Rafaela) vê tudo por vePorArea e continua
  * mexendo só no setor dela.
  * @param {object} agendamento @param {object} [usuario] @returns {boolean}
@@ -1900,6 +1921,9 @@ export function visivel(agendamento, usuario) {
   if (!u || !agendamento) return false;
   const caps = capsDe(u);
   if (caps.verTudo) return true;
+  /* Quem agendou ou colou mexe no que é seu, sempre junto das capacidades do perfil (16/12/2026). No perfil campo
+     isso não abre nada além do que já abria: as capacidades dele ('meus', 'propria', 'proprios') exigem estar no serviço. */
+  if (agendouServico(agendamento, u)) return true;
   if (caps.verSetores) {
     const meus = u.setores || [];
     return areaDoServico(agendamento).some((s) => meus.includes(s)) || pessoaNoServico(agendamento, u.id);

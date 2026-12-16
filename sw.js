@@ -13,7 +13,9 @@
    Nunca devolve index.html para requisição que não seja de navegação.
    VERSAO é escrita à mão a cada deploy. */
 
-const VERSAO = 'green-agenda-v15';
+const VERSAO = 'green-agenda-v16';
+/* -v16 desde 16/12/2026: quem colou a mensagem do grupo continua vendo e corrige (coladoPor), e quem agendou marca
+   Concluído, Não realizado e Passar para amanhã. Nenhum arquivo novo no pré-cache. */
 /* -v15 desde 16/12/2026: visibilidade por área (cada um vê a sua área, a gerência vê tudo; filtro de área na
    Visão geral; "Ocupado, outra área" em Carros). */
 /* -v14 desde 15/12/2026: revisão da Visão geral pelos critérios de aceite

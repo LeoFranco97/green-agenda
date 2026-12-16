@@ -478,7 +478,7 @@ export function gerarSeed(hoje, agoraMin) {
       obsConclusao: spec.obsConclusao || null, pendenciasConclusao: null,
       clienteAprovou: spec.clienteAprovou != null ? spec.clienteAprovou : null,
       assinaturaId: null, concluidoEm: spec.concluidoEm || null, ordemRota: spec.ordemRota || null,
-      origemId: null, sucessorId: null, criadoPor: spec.criadoPor,
+      origemId: null, sucessorId: null, criadoPor: spec.criadoPor, coladoPor: spec.coladoPor || null,
       notaInterna: '', mensagensEnviadas: [], origem: spec.origem || 'app'
     }, CAMPOS_V3, {
       periodo: PERIODO_DO_QUANDO[quando], horaAproximada: QUANDO_APROXIMADO[quando],

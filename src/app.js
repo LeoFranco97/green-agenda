@@ -560,8 +560,27 @@ export function iniciarConexao() {
 /* PWA (13)                                                            */
 /* ================================================================== */
 
+/* No computador de desenvolvimento (localhost) o service worker fica
+   desligado: ele guarda arquivos de versões anteriores e, com o código
+   mudando a toda hora, o navegador acabava misturando um módulo novo com
+   outro antigo (no Safari, em 16/12/2026, a Visão geral nova chamou uma
+   função que o dados.js do cache ainda não tinha). Em localhost ele é
+   removido e o cache dele apagado; o servidor local já manda no-store. */
+function ehLocalhost() {
+  return typeof location !== 'undefined' && /^(localhost|127\.0\.0\.1|\[::1\])$/.test(location.hostname);
+}
+
 function podeRegistrarSW() {
-  return typeof navigator !== 'undefined' && 'serviceWorker' in navigator && /^https?:$/.test(location.protocol);
+  return typeof navigator !== 'undefined' && 'serviceWorker' in navigator && /^https?:$/.test(location.protocol) && !ehLocalhost();
+}
+
+function removerServiceWorkerLocal() {
+  if (typeof navigator === 'undefined' || !('serviceWorker' in navigator) || !ehLocalhost()) return;
+  navigator.serviceWorker.getRegistrations()
+    .then((registros) => Promise.all(registros.map((r) => r.unregister())))
+    .then(() => (typeof caches !== 'undefined' ? caches.keys() : []))
+    .then((chaves) => Promise.all(chaves.filter((c) => c.startsWith('green-agenda')).map((c) => caches.delete(c))))
+    .catch(() => {});
 }
 
 function avisarNovaVersao(registro) {
@@ -575,6 +594,7 @@ function avisarNovaVersao(registro) {
 }
 
 function registrarServiceWorker() {
+  removerServiceWorkerLocal();
   if (!podeRegistrarSW()) return;
   navigator.serviceWorker.register('./sw.js')
     .then((registro) => { registro.addEventListener('updatefound', () => avisarNovaVersao(registro)); })

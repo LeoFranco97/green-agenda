@@ -581,7 +581,7 @@ function equipeFichaHTML(a, u) {
       : deram + ' de ' + precisam.length + (deram === 1 ? ' deu ciente' : ' deram ciente');
   }
   const podeReavisar = aberto && deram < precisam.length && a.data >= util.hojeISO() && !!u &&
-    (a.criadoPor === u.id || !!dados.pode('alocarRecursos', u));
+    (dados.agendouServico(a, u) || !!dados.pode('alocarRecursos', u));
   const reavisar = podeReavisar
     ? '<button type="button" class="registrar-mais-link" data-acao="reavisar" data-id="' + esc(a.id) + '">' + icone('sino', 16) + '<span>Avisar de novo quem falta</span></button>'
     : '';
@@ -867,7 +867,7 @@ export function telaDetalhe(ctx) {
     acoes: '<button type="button" class="btn-icone" data-acao="menu" data-id="' + esc(a.id) + '" aria-label="Mais ações">' + icone('pontos', 22) + '</button>'
   });
   if (cab) ui.delegar(cab, '[data-acao="menu"]', 'click', () => abrirMenuAcoes(a.id));
-  const html = '<div class="detalhe">' + chipsDetalhe(a) + faixaCienteHTML(a, u) + faixaDetalhe(a, u, acoes) + fichaHTML(a, u, podeEditar) + contatoClienteHTML(a) +
+  const html = '<div class="detalhe">' + chipsDetalhe(a) + faixaCienteHTML(a, u) + faixaDetalhe(a, u, acoes) + fecharServicoHTML(a, u) + fichaHTML(a, u, podeEditar) + contatoClienteHTML(a) +
     '<section class="secao"><div class="secao-titulo">Checklist</div>' + checklistHTML(a, { editavel: acoes.checklist }) + '</section>' +
     notaInternaHTML(a, u) + historicoClienteHTML(a) +
     motivosHTML(a) + (verHistorico(a, u) ? historicoHTML(a) : '') + '</div>' + rodapeDetalheHTML(a, u, passo, acoes);
@@ -887,6 +887,84 @@ export function telaDetalhe(ctx) {
       const faixa = raiz.querySelector('.faixa-conflito');
       if (faixa) { faixa.scrollIntoView({ block: 'center' }); try { faixa.focus({ preventScroll: true }); } catch (e) { /* ignora */ } }
     }
+  });
+}
+
+/**
+ * "Fechar o serviço" no detalhe (16/12/2026): quem agendou (criou ou colou do grupo) e não muda o status por capacidade
+ * não tem o botão de próximo passo, então ganha os mesmos três toques da faixa Fechar o dia: Concluído, Não realizado
+ * (com motivo) e Passar para amanhã. Só para serviço aberto de hoje ou de antes. Cada botão trava com o motivo quando a
+ * regra não deixa (Não realizado antes da hora de início, por exemplo).
+ * @param {object} a @param {object} u @returns {string} '' quando não se aplica
+ */
+function fecharServicoHTML(a, u) {
+  if (!regras.fechaPorTerAgendado(a, u) || a.data > util.hojeISO()) return '';
+  const botao = (acao, rotulo, classe, caminho) => {
+    const travado = !!caminho && !caminho.ok;
+    return '<button type="button" class="btn ' + classe + ' btn-pq" data-acao="' + acao + '" data-id="' + esc(a.id) + '"' +
+      (travado ? ' disabled title="' + esc(caminho.motivo || '') + '"' : '') + '>' + esc(rotulo) + '</button>';
+  };
+  const naoRealizado = regras.caminhoSimples(a, u, 'nao_realizado');
+  const motivoTrava = !naoRealizado.ok && naoRealizado.motivo ? '<p class="campo-ajuda">' + esc('Não realizado: ' + naoRealizado.motivo) + '</p>' : '';
+  return '<section class="secao detalhe-fechar" aria-labelledby="detalhe-fechar-titulo">' +
+    '<div class="secao-titulo" id="detalhe-fechar-titulo">Fechar o serviço</div>' +
+    '<p class="mudo">' + esc((a.criadoPor === u.id ? 'Você agendou este serviço.' : 'Você colou este serviço do grupo.') + ' Marque como ficou.') + '</p>' +
+    '<div class="btn-grupo mt2">' +
+      botao('fechar-concluir', 'Concluído', 'btn-primario', regras.caminhoSimples(a, u, 'concluido')) +
+      botao('naoRealizado', 'Não realizado', 'btn-secundario', naoRealizado) +
+      botao('fechar-amanha', 'Passar para amanhã', 'btn-secundario', { ok: regras.podePassarParaAmanha(a, u), motivo: 'Você não pode passar este serviço para amanhã' }) +
+    '</div>' + motivoTrava + '</section>';
+}
+
+/**
+ * Concluído com um toque (faixa Fechar o dia e "Fechar o serviço" do detalhe): pela menor cadeia permitida, com
+ * desfazer por 5 segundos. Abre a folha de conclusão quando o serviço pede checklist, assinatura ou é despacho da loja.
+ * @param {string} id @param {object} [usuario] padrão: a sessão
+ */
+export function concluirComUmToque(id, usuario) {
+  const u = usuario || usuarioAtual();
+  const a = servico(id);
+  if (!a || !u) return;
+  if (regras.exigeFolhaDeConclusao(a)) { abrirConcluir(id); return; }
+  const r = regras.aplicarStatusSimples(id, 'concluido', u);
+  if (!r.ok) {
+    if (r.exige === 'concluir') { abrirConcluir(id); return; }
+    ui.toast(r.erro || 'Não foi possível concluir', 'erro');
+    return;
+  }
+  if (!r.passos.length) return;
+  ui.toastDesfazer(MENSAGEM_STATUS.concluido, { ms: 5000, aoDesfazer: () => desfazerStatus(id, r.antes), aoConfirmar: r.notificar });
+}
+
+/**
+ * "Passar para amanhã" de um toque (faixa Fechar o dia e detalhe): regras.passarParaAmanha leva o serviço para o
+ * próximo dia aberto mantendo o quando, e o toast oferece desfazer por 5 segundos. O aviso para a equipe só sai depois
+ * da janela de desfazer.
+ * @param {string} id @param {object} [usuario] padrão: a sessão
+ */
+export function passarParaAmanhaComDesfazer(id, usuario) {
+  const u = usuario || usuarioAtual();
+  const r = regras.passarParaAmanha(id, u);
+  if (!r.ok) { ui.toast(r.erro || 'Não foi possível passar para amanhã', 'erro'); return; }
+  const antes = r.antes;
+  const dia = util.rotuloDia(r.agendamento.data);
+  const destino = dia ? dia[0].toLowerCase() + dia.slice(1) : dia;
+  const conflito = (r.conflitos || []).some((c) => c.severidade && c.severidade !== 'aviso') ? '. Confira o dia novo, há conflito' : '';
+  ui.toastDesfazer('Passado para ' + destino + conflito, {
+    ms: 5000,
+    aoDesfazer: () => {
+      try {
+        /* Volta tudo o que o adiamento mexeu, sem avisar a equipe de novo: para ela nada chegou a mudar. */
+        dados.semAvisoDeEquipe(() => repo.atualizar('agendamentos', id, {
+          data: antes.data, quando: dados.quandoDe(antes), horaInicio: antes.horaInicio, horaFim: antes.horaFim, status: antes.status,
+          ordemRota: antes.ordemRota == null ? null : antes.ordemRota, depoisDeId: antes.depoisDeId || null,
+          cientes: (antes.cientes || []).slice(), reagendamentos: (antes.reagendamentos || []).slice()
+        }));
+      } catch (erro) {
+        ui.toast('Não consegui desfazer. Abra o serviço e confira a data', 'erro');
+      }
+    },
+    aoConfirmar: r.notificar
   });
 }
 
@@ -983,6 +1061,8 @@ export function executarAcao(acao, id, opcoes = {}) {
     case 'cancelar': abrirCancelar(id); return true;
     case 'naoRealizado': abrirNaoRealizado(id); return true;
     case 'concluir': abrirConcluir(id); return true;
+    case 'fechar-concluir': concluirComUmToque(id); return true;
+    case 'fechar-amanha': passarParaAmanhaComDesfazer(id); return true;
     case 'confirmar': { const r = mudarStatus(id, 'confirmado'); if (!r.ok) ui.toast(r.erro, 'erro'); return true; }
     case 'aCaminho': statusDeCampo(id, 'a_caminho'); return true;
     case 'iniciar': statusDeCampo(id, 'em_andamento'); return true;
@@ -1016,9 +1096,12 @@ export function executarAcao(acao, id, opcoes = {}) {
 const ORIGEM_PADRAO = 'loja';
 const ehDespacho = (origem) => (origem || ORIGEM_PADRAO) === 'loja';
 
-/** Quem agendou um registro que não é despacho da loja, enquanto o serviço está aberto. */
+/**
+ * Quem agendou um registro que não é despacho da loja, enquanto o serviço está aberto. Quem colou a mensagem do grupo
+ * conta como quem agendou (dados.agendouServico, 16/12/2026): colou com a data errada, corrige.
+ */
 function ehAutorDoRegistro(a, u) {
-  return !!a && !!u && a.criadoPor === u.id && !ehDespacho(a.origem) && regras.statusAtivo(a.status);
+  return !!a && !!u && dados.agendouServico(a, u) && !ehDespacho(a.origem) && regras.statusAtivo(a.status);
 }
 
 /**
@@ -1036,7 +1119,7 @@ function podeEditarServico(a, u) {
  * (dados.visivel), quem agendou e quem tem a auditoria inteira. Abrir por área não amplia a auditoria (16/12/2026).
  */
 function verHistorico(a, u) {
-  return !!a && !!u && (dados.visivel(a, u) || a.criadoPor === u.id || dados.pode('auditoria', u) === true);
+  return !!a && !!u && (dados.visivel(a, u) || dados.agendouServico(a, u) || dados.pode('auditoria', u) === true);
 }
 
 /**
@@ -1213,6 +1296,9 @@ function gravarNovo(c, u, tipo, opcoes) {
     /* Mensagem colada de uma conta compartilhada ou de quem não está no cadastro: quem agendou fica em `autorTexto`
        e `criadoPor` nasce nulo; quem colou vai só para a auditoria (GRUPO-DEZ-2026 6.3). */
     status: statusInicial, checklist: checklistDoTipo(tipo), criadoPor: c.criadoPor || (opcoes.autorDeFora && c.autorTexto ? null : u.id),
+    /* Quem colou (Colar do WhatsApp ou Escrever como no grupo): continua vendo e corrige como quem agendou, sem
+       virar o "agendado por", que segue sendo o remetente (16/12/2026). Nos demais casos, null. */
+    coladoPor: opcoes.coladoPor || null,
     justificativaConflito: opcoes.modo === 'justificar' ? String(opcoes.justificativa).trim() : null,
     liberacao: opcoes.modo === 'pedir' ? novaLiberacao(u, opcoes.pedido) : null,
     /* O registro colado do grupo já nasce no status que a mensagem trazia; o "não realizado" vem com o motivo
@@ -1318,10 +1404,10 @@ function marcarPresencaDeLoja(a, tipo) {
  * @param {object} candidato campos de 4.8 mais os da v3 (origem, periodo, tipoLivre, clienteNome, localTexto, veiculoTexto)
  *   e os do esquema 6 (quando, paradas, carona e depoisDeId)
  * @param {{id?:string|null, justificativa?:string|null, pedirLiberacao?:string|null, regenerarChecklist?:boolean,
- *   status?:string|null, acaoAuditoria?:string|null, motivoAuditoria?:string|null, autorDeFora?:boolean}} [opcoes] pedirLiberacao é o texto do pedido;
+ *   status?:string|null, acaoAuditoria?:string|null, motivoAuditoria?:string|null, autorDeFora?:boolean, coladoPor?:string|null}} [opcoes] pedirLiberacao é o texto do pedido;
  *   status e acaoAuditoria só valem na criação; motivoAuditoria vale também na edição ("Data corrigida"); autorDeFora
  *   (só na criação, usado pela mensagem colada) deixa `criadoPor` nulo quando o candidato traz `autorTexto` e nenhum
- *   `criadoPor`, em vez de pôr quem está gravando
+ *   `criadoPor`, em vez de pôr quem está gravando; coladoPor (só na criação) é o id de quem colou a mensagem do grupo
  * @returns {{ok:boolean, agendamento?:object, erros?:{campo:string, mensagem:string}[], conflitos?:object[], avisos?:string[]}}
  *   `avisos` traz o que foi gravado com ressalva (a sequência na rota que não coube)
  */
@@ -1347,7 +1433,10 @@ export function salvarServico(candidato, opcoes = {}) {
        executa, e marca os executores (GRUPO-DEZ-2026 1.3). */
     if (despacho) erro('capacidade', 'O formulário completo é da loja. Use Agendar serviço');
   }
-  if (c.setorId && !setorPermitido(c.setorId, u, original)) erro('setorId', 'Você só pode agendar nos seus setores');
+  /* A mensagem colada do grupo é de quem a mandou, não de quem cola: o setor sai do tipo escrito pelo remetente, e quem
+     colou continua vendo o serviço por coladoPor (16/12/2026). Por isso a trava de setor não vale para ela. */
+  const colagemNova = !id && !!opcoes.coladoPor;
+  if (c.setorId && !colagemNova && !setorPermitido(c.setorId, u, original)) erro('setorId', 'Você só pode agendar nos seus setores');
   if (original) {
     if (!podeEditarServico(original, u)) erro('capacidade', regras.statusAtivo(original.status) ? 'Você não pode editar este serviço' : 'Serviço encerrado não pode ser editado');
     /* Quem agendou corrige o próprio agendamento inteiro, equipe e carro inclusive, como quem apagava e postava de novo. */
@@ -1383,7 +1472,7 @@ export function salvarServico(candidato, opcoes = {}) {
     modo: decisao.modo, justificativa: opcoes.justificativa || '', pedido: opcoes.pedirLiberacao || '', conflitos,
     regenerarChecklist: !!opcoes.regenerarChecklist, status: opcoes.status || null,
     acaoAuditoria: opcoes.acaoAuditoria || null, motivoAuditoria: opcoes.motivoAuditoria || null,
-    motivoNaoRealizado: opcoes.motivoNaoRealizado || null, autorDeFora: !!opcoes.autorDeFora
+    motivoNaoRealizado: opcoes.motivoNaoRealizado || null, autorDeFora: !!opcoes.autorDeFora, coladoPor: opcoes.coladoPor || null
   };
   let gravado = original ? gravarEdicao(original, c, u, tipo, extras) : gravarNovo(c, u, tipo, extras);
   /* Edição que não mudou nada devolve o próprio original: aí não há o que marcar de novo. */
@@ -5428,7 +5517,7 @@ function gravarColados(estado, u, opcoes) {
     if (fechadoPeloDia) notas.push('Gravado como concluído: o dia já tinha passado');
     const r = salvarServico(campos, {
       status: campos.status, acaoAuditoria: 'registro_colado', motivoNaoRealizado: motivo,
-      motivoAuditoria: notas.join('. ') || null, autorDeFora: colado
+      motivoAuditoria: notas.join('. ') || null, autorDeFora: colado, coladoPor: u.id
     });
     if (r.ok) gravados++;
     else erros.push(r.erros[0].mensagem);
@@ -6006,8 +6095,10 @@ export function abrirConcluir(id) {
   const a = servico(id);
   const u = usuarioAtual();
   if (!a || !u) return;
-  const permissao = regras.podeTransitar(a, 'concluido', u);
-  if (!permissao.ok) { ui.toast(permissao.motivo, 'erro'); return; }
+  /* A menor cadeia permitida, como a folha de Não realizado: de A realizar a folha conclui direto, que é o que a faixa
+     Fechar o dia e quem agendou (16/12/2026) precisam; a transição direta só existia a partir de Em andamento. */
+  const permissao = regras.caminhoSimples(a, u, 'concluido');
+  if (!permissao.ok) { ui.toast(permissao.atual ? 'Este serviço já está concluído' : permissao.motivo, 'erro'); return; }
   const tipo = tipoDe(a);
   const pedeAssinatura = !!(tipo && tipo.pedeAssinatura);
   const abertos = (a.checklist || []).filter((k) => !k.feito);
@@ -6073,8 +6164,8 @@ export function abrirConcluir(id) {
       if (min(hora) < min(a.horaInicio)) { mostrarErroSheet(el, '[data-erro]', 'A conclusão não pode ser antes do início (' + a.horaInicio + ').'); return; }
       if (pedeAssinatura && !assinatura.pular && !assinatura.assinou) { mostrarErroSheet(el, '[data-erro]', 'Colha a assinatura do cliente ou toque em "Pular assinatura".'); return; }
       const atual = servico(id);
-      const permite = regras.podeTransitar(atual, 'concluido', u);
-      if (!permite.ok) { mostrarErroSheet(el, '[data-erro]', permite.motivo); return; }
+      const permite = regras.caminhoSimples(atual, u, 'concluido');
+      if (!permite.ok) { mostrarErroSheet(el, '[data-erro]', permite.atual ? 'Este serviço já está concluído' : permite.motivo); return; }
       const dataUrl = pedeAssinatura && !assinatura.pular && assinatura.assinou && assinatura.exportar ? assinatura.exportar() : null;
       gravarConclusao(atual, u, { marcados, obs: obs.trim(), aprovou, pendencias: pendencias.trim(), horaConclusao: hora, dataUrl });
       ui.toast('Serviço concluído');

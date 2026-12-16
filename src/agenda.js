@@ -2154,7 +2154,8 @@ function marcaSemEquipeHTML(a) {
   return '<span class="feed-sem-equipe" aria-hidden="true" title="' + esc(livre ? 'Equipe fora do cadastro: ' + livre : 'Sem equipe') + '">' + icone('usuarios', 16) + '</span>';
 }
 
-const ehMeu = (a, u) => !!u && (a.criadoPor === u.id || regras.expandirPessoas(a).has(u.id));
+/* "Meu" é o que a pessoa agendou (criou ou colou do grupo, dados.agendouServico) ou em que está na equipe. */
+const ehMeu = (a, u) => !!u && (dados.agendouServico(a, u) || regras.expandirPessoas(a).has(u.id));
 
 /** Os registros do próprio usuário no dia, que viram o grupo "Meus" do perfil campo (4.6). */
 function meusDoDia(iso, u) {
@@ -2648,7 +2649,8 @@ function faixaCienteHTML(u) {
 
 /**
  * Os serviços da faixa "Fechar o dia": ainda a realizar ou em andamento. A gestão vê os de todo mundo; os demais, os
- * que criaram ou em que estão na equipe. Antes das 17h só entram os de dias anteriores, que ninguém fechou.
+ * que agendaram (criaram ou colaram do grupo) ou em que estão na equipe. Quem agendou fecha mesmo sem statusCampo
+ * (regras.podeTransitar, 16/12/2026). Antes das 17h só entram os de dias anteriores, que ninguém fechou.
  * @param {string} iso @param {object} u @returns {object[]} do mais antigo para o mais novo
  */
 function servicosParaFechar(iso, u) {
@@ -2691,7 +2693,7 @@ function faixaFecharODiaHTML(iso, u) {
       '<div class="hoje-faixa-acoes hoje-fechar-acoes">' +
         botao(a, 'fechar-concluir', 'Concluído', 'hoje-fechar-ok', caminhoSimples(a, u, 'concluido'), '') +
         botao(a, 'fechar-nao', 'Não realizado', '', caminhoSimples(a, u, 'nao_realizado'), '') +
-        botao(a, 'fechar-amanha', 'Passar para amanhã', '', null, 'Amanhã') +
+        botao(a, 'fechar-amanha', 'Passar para amanhã', '', { ok: regras.podePassarParaAmanha(a, u), motivo: 'Você não pode passar este serviço para amanhã' }, 'Amanhã') +
       '</div></li>';
   }).join('');
   const resto = lista.length - mostrados.length;
@@ -2710,27 +2712,8 @@ function faixaFecharODiaHTML(iso, u) {
  * quando, e o toast oferece desfazer por 5 segundos. O aviso para a equipe só sai depois da janela de desfazer.
  */
 function passarServicoParaAmanha(id, u) {
-  const r = regras.passarParaAmanha(id, u);
-  if (!r.ok) { ui.toast(r.erro || 'Não foi possível passar para amanhã', 'erro'); return; }
-  const antes = r.antes;
-  const destino = minusculaInicial(util.rotuloDia(r.agendamento.data));
-  const conflito = (r.conflitos || []).some((c) => c.severidade && c.severidade !== 'aviso') ? '. Confira o dia novo, há conflito' : '';
-  ui.toastDesfazer('Passado para ' + destino + conflito, {
-    ms: MS_DESFAZER,
-    aoDesfazer: () => {
-      try {
-        /* Volta tudo o que o adiamento mexeu, sem avisar a equipe de novo: para ela nada chegou a mudar. */
-        dados.semAvisoDeEquipe(() => dados.repo.atualizar('agendamentos', id, {
-          data: antes.data, quando: dados.quandoDe(antes), horaInicio: antes.horaInicio, horaFim: antes.horaFim, status: antes.status,
-          ordemRota: antes.ordemRota == null ? null : antes.ordemRota, depoisDeId: antes.depoisDeId || null,
-          cientes: (antes.cientes || []).slice(), reagendamentos: (antes.reagendamentos || []).slice()
-        }));
-      } catch (erro) {
-        ui.toast('Não consegui desfazer. Abra o serviço e confira a data', 'erro');
-      }
-    },
-    aoConfirmar: r.notificar
-  });
+  /* Mora em agendamento.js, porque o detalhe do serviço usa o mesmo toque (16/12/2026). */
+  agendamento.passarParaAmanhaComDesfazer(id, u);
 }
 
 /* ================================================================== */
