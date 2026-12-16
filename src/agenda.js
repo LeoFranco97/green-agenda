@@ -29,10 +29,11 @@
      rota e a linha "Amanhã" no rodapé);
    - a troca de status de um toque passa por regras.aplicarStatusSimples, com
      toast de Desfazer por 5 segundos e folha de motivo só em Não realizado;
-   - paridade com o grupo (decisão do dono sobre a dúvida 2 da seção 10): no
-     feed, todo perfil vê os registros de todo mundo, com cliente e local
-     (dados.visivelNoFeed). A restrição de setor continua valendo para editar,
-     para mudar status e para as demais telas;
+   - visibilidade por área (pedido do dono em 16/12/2026, que substitui a
+     antiga paridade com o grupo): a gerência vê tudo em todas as telas, e cada
+     um dos demais vê a sua área (dados.vePorArea, que é o que
+     dados.visivelNoFeed devolve). Editar e mudar status continuam em
+     dados.visivel e nas capacidades do perfil;
    - a linha de Serviços agendados e o item do Mês passam a usar
      dados.nomeDoServico, nomeDoCliente e localDe, e mostram o rótulo simples
      de status; o CSV continua exportando o rótulo interno.
@@ -214,7 +215,7 @@ function configViva() {
   return Object.assign({ slotMin: 30, duracaoPadraoMin: 90, almoco: null }, c || {});
 }
 
-/** Lista visível ao usuário no dia, sem cancelados, pela regra de setor de dados.visivel. */
+/** Lista visível ao usuário no dia, sem cancelados, pela regra de ver por área (dados.agendamentosVisiveis). */
 function visiveisDoDia(iso, u) {
   return dados.agendamentosVisiveis(dados.agendamentosDoDia(iso), u).filter(naoCancelado);
 }
@@ -361,9 +362,9 @@ export function agendamentosFiltrados(lista, usuario, filtros) {
   const f = normalizarFiltros(filtros);
   const mostraCancelados = f.status.includes('cancelado');
   return (lista || []).filter((a) => {
-    if (!a || !dados.visivel(a, u)) return false;
+    if (!a || !dados.vePorArea(a, u)) return false;
     if (a.status === 'cancelado' && !mostraCancelados) return false;
-    if (f.setor.length && !f.setor.includes(a.setorId)) return false;
+    if (f.setor.length && !dados.areaDoServico(a).some((s) => f.setor.includes(s))) return false;
     if (f.tipo.length && !f.tipo.includes(a.tipoId)) return false;
     if (f.status.length && !f.status.includes(a.status)) return false;
     if (f.carro.length && !f.carro.includes(a.veiculoId || '')) return false;
@@ -380,7 +381,7 @@ function pessoasParaFiltro(usuario) {
   const hoje = util.hojeISO();
   const comServico = new Set();
   for (const a of dados.agendamentosEntre(util.addDias(hoje, -30), util.addDias(hoje, 60))) {
-    if (!dados.visivel(a, usuario)) continue;
+    if (!dados.vePorArea(a, usuario)) continue;
     for (const id of regras.expandirPessoas(a)) comServico.add(id);
   }
   return dados.usuariosAtivos().filter((u) => u.campo || comServico.has(u.id));
@@ -441,7 +442,7 @@ export function abrirFiltros(usuario, filtros) {
   if (!u || ehPerfilCampo(u)) return;
   const escolha = normalizarFiltros(filtros);
   const grupos = [
-    ['setor', 'Setor', dados.setoresVisiveis(u).map((s) => ({ id: s.id, rotulo: s.nome }))],
+    ['setor', 'Setor', (dados.ehGerencia(u) ? dados.SETORES : dados.setoresVisiveis(u)).map((s) => ({ id: s.id, rotulo: s.nome }))],
     ['tipo', 'Tipo de serviço', dados.tiposAtivos().map((t) => ({ id: t.id, rotulo: t.nome }))],
     ['status', 'Status', Object.values(dados.STATUS).map((s) => ({ id: s.id, rotulo: s.rotulo }))],
     ['carro', 'Carro', dados.veiculosAtivos().map((v) => ({ id: v.id, rotulo: v.apelido || v.nome }))],
@@ -775,7 +776,7 @@ export function telaAgenda(ctx) {
     titulo: 'Calendário',
     acoesSecundarias: seletorVisaoHTML(modo, eixo) + (navNaFaixa ? nav : ''),
     acoes: botaoFiltrosHTML(u, filtros) + botaoAvisosHTML(u, util.hojeISO()),
-    extra: navNaFaixa ? '' : '<div class="cab-linha">' + nav + '</div>'
+    extra: ui.linhaAreaHTML(u) + (navNaFaixa ? '' : '<div class="cab-linha">' + nav + '</div>')
   });
   let cab = montarCab(desktop);
   estadoTela.navCalendario = { naFaixa: desktop, precisa: 0 };
@@ -890,7 +891,7 @@ function callbacksGrade(u, eixo) {
  * @param {{ids:string[], data:string, colunaId:string|null, titulo:string}} info @param {object} u @param {boolean} porRecurso a coluna é um carro, uma equipe ou uma pessoa
  */
 function abrirSemHoraDoDia(info, u, porRecurso) {
-  const lista = (info.ids || []).map((id) => dados.agendamentoPorId(id)).filter((a) => a && dados.visivel(a, u));
+  const lista = (info.ids || []).map((id) => dados.agendamentoPorId(id)).filter((a) => a && dados.vePorArea(a, u));
   if (!lista.length) return;
   const grupos = grade.GRUPOS_SEM_HORA
     .map((g) => ({ rotulo: g.rotulo, itens: lista.filter((a) => grade.grupoSemHora(a) === g.id) }))
@@ -1588,7 +1589,7 @@ function vazioDaAba(aba, termo, u) {
   return ui.estadoVazio({
     icone: aba === 'pendentes' ? 'check' : 'calendario',
     titulo: aba === 'pendentes' ? 'Nada pendente' : 'Sem serviços aqui',
-    texto: textos[aba] || textos.proximos,
+    texto: [textos[aba] || textos.proximos, ui.explicacaoSemArea(u)].filter(Boolean).join(' '),
     acao: dados.pode('criarServico', u) ? { rotulo: 'Agendar', acao: 'agendar' } : null
   });
 }
@@ -1728,7 +1729,7 @@ export function telaServicos(ctx) {
   const cab = ui.montarCabecalho({
     titulo: 'Serviços agendados',
     acoes: exportar + botaoFiltrosHTML(u, filtros),
-    extra: '<div class="cab-linha cab-linha-abas">' + abasServicosHTML(aba, contagens) + '</div>'
+    extra: ui.linhaAreaHTML(u) + '<div class="cab-linha cab-linha-abas">' + abasServicosHTML(aba, contagens) + '</div>'
   });
 
   const html = '<div class="tela-servicos">' + buscaHTML() +
@@ -2092,9 +2093,9 @@ function salvarEstadoHoje(usuario, mudancas) {
 }
 
 /**
- * A lista do feed. Paridade com o grupo (decisão do dono sobre a dúvida 2 da seção 10): no feed todo
- * perfil vê os registros de todo mundo, com cliente e local, porque é isso que ele já lê no grupo.
- * `dados.visivel` continua mandando em editar, em mudar status e nas demais telas.
+ * A lista do feed, pela regra de ver por área (16/12/2026, dados.visivelNoFeed): a gerência vê o dia de todo mundo,
+ * os demais a sua área, mais o que agendaram e aquilo em que estão. `dados.visivel` continua mandando em editar e
+ * em mudar status.
  * Cancelado fica de fora, como em whatsapp.resumoDoDia: cancelar é decisão de gestão, não recado do dia.
  */
 function listaDoFeed(iso, u) {
@@ -2183,10 +2184,11 @@ function caminhoSimples(a, u, chave) {
   /* A busca em largura mora em regras.caminhoSimples, a mesma que a folha de Não realizado usa. */
   const caminho = regras.caminhoSimples(a, u, chave);
   if (caminho.ok || caminho.atual) return caminho;
-  /* Para quem só enxerga os próprios serviços, o motivo que vem de capNoServico ("fora do seu setor")
-     descreve a regra errada: no feed o perfil campo vê tudo por paridade com o grupo, e o que o impede
-     é não estar no serviço. A frase é a da direção (4.4). */
-  if (!dados.visivel(a, u)) return { ok: false, atual: false, exige: null, motivo: 'Só quem está no serviço muda o status' };
+  /* Ver não é mexer (visibilidade por área, 16/12/2026): o perfil campo vê a área dele, mas só muda o status do que
+     ele está, e a supervisora vê tudo e só mexe no setor dela. A frase diz a regra que de fato travou (4.4). */
+  if (!dados.visivel(a, u)) {
+    return { ok: false, atual: false, exige: null, motivo: ehPerfilCampo(u) ? 'Só quem está no serviço muda o status' : 'Serviço de outra área: só quem é dela muda o status' };
+  }
   return caminho;
 }
 
@@ -2958,8 +2960,9 @@ function abrirLugarDaPessoa(pessoaId, iso, u) {
  * As pessoas que o quadro mostra: de turno hoje, mais quem disse onde está hoje (check-in) ou está em serviço agora
  * sem ser pessoa de turno, porque a 3.4 conta em "Na loja" e "No galpão" toda pessoa com presença efetiva, e só o
  * "Sem aviso" se restringe a quem tem turno. É o caso da Leni do seed: ausente no cadastro, mas mandou "Galpão" às
- * 08:28 e a precedência da 2.2 põe o check-in acima da ausência. Conta compartilhada nunca entra (6.2). Supervisor
- * vê só o recorte dos setores dele (7.1).
+ * 08:28 e a precedência da 2.2 põe o check-in acima da ausência. Conta compartilhada nunca entra (6.2). A gerência
+ * (dados.ehGerencia, supervisora incluída) vê todo mundo; os demais veem a própria área (16/12/2026): quem divide
+ * setor com a pessoa, ela mesma e quem está num serviço que ela vê.
  */
 function pessoasDoQuadro(iso, u) {
   const turno = regras.pessoasDeTurno(iso);
@@ -2978,9 +2981,11 @@ function pessoasDoQuadro(iso, u) {
     return !!pres && pres.origem !== 'escala';
   });
   const todas = turno.concat(avisaram).sort(util.porNome);
-  if (!u || u.perfil !== 'supervisor') return todas;
-  const meus = new Set(idsSetores(u));
-  return todas.filter((p) => p.id === u.id || (p.setores || []).some((s) => meus.has(s)));
+  if (!u || dados.ehGerencia(u)) return todas;
+  const meus = new Set(u.setores || []);
+  const nosVistos = new Set();
+  for (const a of registros) if (dados.vePorArea(a, u)) for (const id of regras.expandirPessoas(a)) nosVistos.add(id);
+  return todas.filter((p) => p.id === u.id || nosVistos.has(p.id) || (p.setores || []).some((s) => meus.has(s)));
 }
 
 /**
@@ -2999,8 +3004,11 @@ function dadosDoQuadro(iso, u) {
   const agoraMs = Date.now();
   const doQuadro = new Set(pessoas.map((p) => p.id));
   const semNada = new Set(regras.pessoasSemAviso(iso, registros, presencas).filter((p) => doQuadro.has(p.id)).map((p) => p.id));
+  /* O que a pessoa do quadro está fazendo só aparece se o serviço é da área de quem olha; a presença continua lida de
+     todos os registros, porque "onde está" não revela cliente nem local. */
+  const vistos = registros.filter((a) => dados.vePorArea(a, u));
   const itens = pessoas.map((pessoa) => {
-    const meus = registros.filter((a) => regras.expandirPessoas(a).has(pessoa.id)).sort(porHora);
+    const meus = vistos.filter((a) => regras.expandirPessoas(a).has(pessoa.id)).sort(porHora);
     const presenca = regras.presencaEfetiva(pessoa.id, iso, null, { usuario: pessoa, agendamentos: registros, presencas });
     const servico = presenca && presenca.servicoId ? meus.find((a) => a.id === presenca.servicoId) || null : null;
     const proximo = meus.find((a) => !regras.statusFinal(a.status) && a !== servico) || null;
@@ -3010,7 +3018,7 @@ function dadosDoQuadro(iso, u) {
       grupo: presenca ? presenca.lugar : (semNada.has(pessoa.id) ? 'sem_aviso' : 'sem_lugar')
     };
   });
-  const servicos = registros.filter((a) => dados.visivelNoFeed(a, u)).map((a) => ({
+  const servicos = vistos.map((a) => ({
     a,
     chave: dados.statusSimples(a.status),
     atrasado: !!regras.atrasoDe(a, agoraMs),
@@ -3022,7 +3030,8 @@ function dadosDoQuadro(iso, u) {
   const semCiente = conta((s) => s.semCiente);
   if (atrasados > 0) numeros.push({ id: 'atrasados', rotulo: 'Atrasados', valor: atrasados });
   if (semCiente > 0) numeros.push({ id: 'sem_ciente', rotulo: 'Sem ciente', valor: semCiente });
-  return { itens, registros, servicos, numeros };
+  /* `registros` é o que a linha do dia desenha: também pela regra de ver, para não mostrar serviço de outra área. */
+  return { itens, registros: vistos, servicos, numeros };
 }
 
 /** Os números grandes, que filtram os serviços do quadro ao toque e soltam o filtro no segundo toque. Zero não grita. */
@@ -3264,7 +3273,7 @@ export function telaHoje(ctx) {
   const vista = verNaURL || estado.agrupamento;
   const ehQuadro = vista === 'quadro';
 
-  const cab = ui.montarCabecalho({ titulo: 'Hoje', acoes: (gestao ? botaoCopiarDiaHTML() : '') + botaoAvisosHTML(u, iso) });
+  const cab = ui.montarCabecalho({ titulo: 'Hoje', acoes: (gestao ? botaoCopiarDiaHTML() : '') + botaoAvisosHTML(u, iso), extra: ui.linhaAreaHTML(u) });
   if (cab) {
     ui.delegar(cab, '[data-acao]', 'click', (acao) => {
       if (acao === 'avisos') { abrirAvisos(u, iso); return; }
@@ -3281,7 +3290,8 @@ export function telaHoje(ctx) {
   const vazio = ui.estadoVazio({
     icone: 'calendario',
     titulo: 'Nenhum serviço agendado para hoje',
-    texto: 'Assim que alguém agendar, aparece aqui na ordem do dia.',
+    /* Quem não tem setor só vê o que é dele (visibilidade por área): a tela diz isso em vez de ficar vazia sem motivo. */
+    texto: ui.explicacaoSemArea(u) || (dados.ehGerencia(u) ? 'Assim que alguém agendar, aparece aqui na ordem do dia.' : 'Assim que alguém da sua área agendar, aparece aqui na ordem do dia.'),
     acao: dados.pode('criarServico', u) ? { rotulo: 'Agendar', acao: 'registrar' } : null
   });
 
@@ -3473,9 +3483,15 @@ function estadoDoTrechoHTML(a) {
   return '<span class="carros-trecho-estado ' + esc(info.classe) + '">' + (chave === 'concluido' ? icone('checkduplo', 12) : '') + esc(info.rotulo) + '</span>';
 }
 
-/** Quem está de carona num trecho: os nomes, e embaixo o serviço que a pessoa vai fazer. */
-function caronaHTML(c) {
+/** Quem está de carona num trecho: os nomes, e embaixo o serviço que a pessoa vai fazer. Serviço de outra área sai só
+ * com o quando, sem nomes, sem cliente e sem abrir (16/12/2026). @param {object} c @param {object} [u] */
+function caronaHTML(c, u) {
   const a = c.agendamento;
+  if (u && !dados.vePorArea(a, u)) {
+    return '<li><div class="carros-carona carros-fechado">' + icone('usuarios', 16) +
+      '<span class="carros-carona-texto"><span class="carros-carona-quem">De carona, outra área</span>' +
+      '<span class="carros-carona-servico">' + esc(quandoDoCartao(a)) + '</span></span></div></li>';
+  }
   const nomes = dados.juntarNomes((c.pessoas || []).map((p) => p.nome)) || c.equipeTexto || 'Equipe a definir';
   const servico = [quandoDoCartao(a), dados.nomeDoServico(a), dados.nomeDoCliente(a)].filter(Boolean).join(', ');
   return '<li><button type="button" class="carros-carona" data-acao="abrir" data-id="' + esc(a.id) + '" aria-label="' + esc('Abrir, de carona: ' + nomes + ', ' + servico) + '">' +
@@ -3484,9 +3500,26 @@ function caronaHTML(c) {
     '<span class="carros-carona-servico">' + esc(servico) + '</span></span></button></li>';
 }
 
-/** Um trecho da rota: a ordem, o quando, o tipo, o cliente com cada local, a equipe com o ciente, e as caronas dele. */
-function trechoCarroHTML(t) {
+/**
+ * Um trecho da rota: a ordem, o quando, o tipo, o cliente com cada local, a equipe com o ciente, e as caronas dele.
+ * O carro é da empresa toda (visibilidade por área, 16/12/2026): quem não é da gerência continua vendo que o carro
+ * está ocupado naquele horário, mas o serviço de outra área sai como "Ocupado, outra área", só com a ordem e o
+ * quando, sem cliente, local, tipo e equipe, e sem abrir o detalhe.
+ * @param {object} t trecho de regras.rotaDoCarro @param {object} [u] quem olha
+ */
+function trechoCarroHTML(t, u) {
   const a = t.agendamento;
+  const caronasHTML = t.caronas.length ? '<ul class="carros-caronas">' + t.caronas.map((c) => caronaHTML(c, u)).join('') + '</ul>' : '';
+  if (u && !dados.vePorArea(a, u)) {
+    return '<li class="carros-trecho' + (regras.statusFinal(a.status) ? ' carros-trecho-encerrado' : '') + '">' +
+      '<div class="carros-trecho-corpo carros-fechado" aria-label="' + esc([t.posicao + 'º do dia', quandoDoCartao(a), dados.TEXTO_OUTRA_AREA].join(', ')) + '" role="group">' +
+        '<span class="carros-trecho-ordem">' + t.posicao + 'º</span>' +
+        '<span class="carros-trecho-texto">' +
+          '<span class="carros-trecho-quando">' + esc(quandoDoCartao(a)) + '</span>' +
+          '<span class="carros-trecho-nome carros-trecho-outra">' + esc(dados.TEXTO_OUTRA_AREA) + '</span>' +
+        '</span>' +
+      '</div>' + caronasHTML + '</li>';
+  }
   const nome = dados.nomeDoServico(a);
   const quando = quandoDoCartao(a);
   const linhasLocal = dados.paradasDe(a).map((p) => [p.clienteNome, p.localTexto].filter(Boolean).join(' · ')).filter(Boolean);
@@ -3503,7 +3536,7 @@ function trechoCarroHTML(t) {
         equipe.html +
       '</span>' +
     '</button>' +
-    (t.caronas.length ? '<ul class="carros-caronas">' + t.caronas.map(caronaHTML).join('') + '</ul>' : '') +
+    caronasHTML +
     '</li>';
 }
 
@@ -3526,8 +3559,8 @@ function cartaoCarroHTML(v, iso, u, desktop) {
   const digest = !aberto && trechos.length ? '<p class="carros-digest">' + esc(trechos.map((t) => quandoDoCartao(t.agendamento)).join(' · ')) + '</p>' : '';
   const rota = !temRota ? '' : '<div class="carros-corpo" id="' + esc(idRota) + '"' + (aberto ? '' : ' hidden') + '>' +
     (trechos.length
-      ? '<ol class="carros-rota">' + trechos.map(trechoCarroHTML).join('') + '</ol>'
-      : '<ul class="carros-caronas carros-caronas-soltas">' + soltas.map(caronaHTML).join('') + '</ul>') +
+      ? '<ol class="carros-rota">' + trechos.map((t) => trechoCarroHTML(t, u)).join('') + '</ol>'
+      : '<ul class="carros-caronas carros-caronas-soltas">' + soltas.map((c) => caronaHTML(c, u)).join('') + '</ul>') +
     '</div>';
   const podeAgendar = !!dados.pode('criarServico', u) && disp.estado !== 'passado';
   const travado = disp.estado === 'indisponivel';
@@ -3585,7 +3618,7 @@ export function telaCarros(ctx) {
   const cab = ui.montarCabecalho({
     titulo: 'Carros',
     acoesSecundarias: desktop ? nav : '',
-    extra: desktop ? '' : '<div class="cab-linha">' + nav + '</div>'
+    extra: ui.linhaAreaHTML(u) + (desktop ? '' : '<div class="cab-linha">' + nav + '</div>')
   });
   if (cab) {
     ui.delegar(cab, '[data-acao]', 'click', (acao, el) => {

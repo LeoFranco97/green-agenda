@@ -1345,6 +1345,9 @@ input[type="search"]::-webkit-search-cancel-button {
 .cab-linha { padding: 0 var(--e4) var(--e2); }
 .cab-linha .abas-pilula { margin-bottom: 0; }
 #cabecalho.cab-sticky { position: sticky; top: 0; }
+/* A linha "Mostrando ..." de quem não é da gerência (visibilidade por área, 16/12/2026): discreta, logo abaixo do título. */
+.cab-area { padding-top: 0; }
+.linha-area { margin: 0; font-size: var(--t-13); line-height: 1.4; color: var(--texto-2); overflow-wrap: anywhere; }
 
 /* Abas */
 .abas {

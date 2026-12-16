@@ -1308,6 +1308,20 @@ button.grade-cab-col:hover { background: var(--fundo-2); cursor: pointer; }
 .carros-trecho-corpo:hover .carros-trecho-nome {
   text-decoration: underline;
 }
+/* Serviço de outra área (visibilidade por área, 16/12/2026): o carro aparece ocupado, mas o trecho não abre. */
+.carros-fechado {
+  cursor: default;
+}
+.carros-trecho-corpo.carros-fechado:hover .carros-trecho-nome {
+  text-decoration: none;
+}
+.carros-trecho-outra {
+  color: var(--texto-2);
+  font-weight: 400;
+}
+.carros-carona.carros-fechado:hover {
+  background: var(--fundo-2);
+}
 .carros-trecho-ordem {
   font-size: var(--t-13);
   font-weight: 700;

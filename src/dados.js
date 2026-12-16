@@ -1166,6 +1166,31 @@ async function gravarSeedCompleto(seed) {
 }
 
 /**
+ * Gera de novo a demonstração para `hoje` e devolve o que não é do seed: serviços criados ou colados pela pessoa
+ * (id fora do seed) e os clientes que eles usam. Usuários, senhas, presenças, notificações e auditoria voltam a ser os
+ * do seed, porque no modo local tudo isso é demonstração. Só roda no modo local (repo.iniciar).
+ * @param {string} hoje ISO
+ */
+async function renovarDemoDoDia(hoje) {
+  const seed = gerarSeed(hoje, util.agoraMin());
+  const idsAgSeed = new Set((seed.agendamentos || []).map((a) => a.id));
+  const idsCliSeed = new Set((seed.clientes || []).map((c) => c.id));
+  /* Os seeds antigos usavam ids a1, a2, ... e c1, c2, ...; os registros da pessoa usam ids gerados (a_..., c_...). */
+  const doSeed = (id, conjunto, letra) => conjunto.has(id) || new RegExp('^' + letra + '\\d+$').test(String(id));
+  const agsMantidos = colecaoViva('agendamentos').filter((a) => a && !doSeed(a.id, idsAgSeed, 'a'));
+  const idsCliUsados = new Set(agsMantidos.map((a) => a.clienteId).filter(Boolean));
+  const clisMantidos = colecaoViva('clientes').filter((c) => c && !doSeed(c.id, idsCliSeed, 'c') && idsCliUsados.has(c.id));
+  await gravarSeedCompleto(seed);
+  if (agsMantidos.length || clisMantidos.length) {
+    dados.agendamentos = dados.agendamentos.concat(agsMantidos);
+    dados.clientes = dados.clientes.concat(clisMantidos);
+    gravarColecao('agendamentos');
+    gravarColecao('clientes');
+    reconstruirIndice();
+  }
+}
+
+/**
  * Aparelho novo no modo nuvem: nada de demonstração, porque o que vale está no Firestore e chega pela escuta. Fica só a
  * estrutura que as telas precisam antes da primeira escuta chegar (config, tipos e veículos do seed), com carimbo zero
  * para qualquer versão da nuvem vencer, mais a meta. Sem usuários, sem senhas, sem clientes, sem registros.
@@ -1304,7 +1329,17 @@ export const repo = {
         if (!nuvemLigada) await completarCredenciaisDemo();
       }
     }
-    /* meta.seedHoje é só registro da data do seed: dado salvo nunca se rejuvenesce (ESPECIFICACAO.md, 4.14, 10 e 16.15). */
+    /* Demonstração que acompanha o dia (16/12/2026, pedido do dono: abrir o link e ver a agenda cheia, sem colar nada).
+       Só no modo local, que é o modo de demonstração: quando o seed gravado é de um dia anterior, o dia de
+       demonstração é gerado de novo para hoje. O que a pessoa criou ou colou (registro com id fora do seed) fica.
+       Substitui a regra antiga de que o seed nunca se rejuvenescia (ESPECIFICACAO.md, 4.14, 10 e 16.15). */
+    if (!nuvemLigada) {
+      const metaAtual = colecaoViva('meta')[0];
+      const hojeIso = util.hojeISO();
+      if (metaAtual && metaAtual.seedHoje && metaAtual.seedHoje < hojeIso) {
+        try { await renovarDemoDoDia(hojeIso); } catch (e) { console.error('Falha ao renovar a demonstração do dia', e); }
+      }
+    }
     /* Operações que ficaram "enviando" numa aba fechada voltam a pendente. */
     for (const f of colecaoViva('filaSync')) if (f.estado === 'enviando') f.estado = 'pendente';
     reconstruirIndice();
@@ -1796,27 +1831,105 @@ function pessoaNoServico(agendamento, userId) {
 }
 
 /**
- * Regra de visibilidade (2.3). Serviço sem setor ("Loja", tipo livre) é visível para todo mundo que tem verSetores
- * (DIRECAO-2 2.5): não pertencer a setor nenhum significa interno, não secreto.
+ * A área de um serviço (visibilidade por área, 16/12/2026): os setores a que ele pertence, para decidir quem o vê.
+ * 1. O `setorId`, quando existe.
+ * 2. Sem setor (tipo livre, "Loja", mensagem colada do grupo): a união dos setores das pessoas da equipe
+ *    (equipeDoServico: responsáveis mais os membros da equipe cadastrada).
+ * 3. Se essa união ficar vazia (equipe vazia ou só gente sem setor, como a Cleibiane): os setores de quem agendou
+ *    (`criadoPor`; sem ele, a conta compartilhada cujo nome está em `autorTexto`, como "Green Cortinas").
+ * 4. Se ainda assim ficar vazia, devolve []: o serviço só aparece para a gerência, para quem está nele e para quem
+ *    agendou (vePorArea).
+ * @param {object} agendamento
+ * @returns {string[]} ids de setor, sem repetição, na ordem em que apareceram
+ */
+export function areaDoServico(agendamento) {
+  const a = agendamento;
+  if (!a) return [];
+  if (a.setorId) return [a.setorId];
+  const usuarios = colecaoViva('usuarios');
+  const setoresDe = (u) => (u && Array.isArray(u.setores) ? u.setores : []);
+  const daEquipe = util.unicos(equipeDoServico(a).flatMap((id) => setoresDe(usuarios.find((u) => u.id === id))));
+  if (daEquipe.length) return daEquipe;
+  let autor = a.criadoPor ? usuarios.find((u) => u.id === a.criadoPor) : null;
+  if (!autor && a.autorTexto) {
+    const chave = util.normalizar(a.autorTexto);
+    autor = usuarios.find((u) => u.contaCompartilhada && util.normalizar(u.nome) === chave) || null;
+  }
+  return util.unicos(setoresDe(autor).slice());
+}
+
+/** Gerência para a regra de ver (16/12/2026): quem tem a capacidade visaoGeral (ou verTudo). Vê tudo, em todas as telas. */
+export function ehGerencia(usuario) {
+  const u = usuarioOuSessao(usuario);
+  if (!u) return false;
+  const caps = capsDe(u);
+  return !!(caps.visaoGeral || caps.verTudo);
+}
+
+/**
+ * A regra de VER (visibilidade por área, pedido do dono em 16/12/2026: "gerência deve conseguir ver tudo no visão
+ * geral e cada um vê de sua área separado dos colaboradores"). Vale para as listas de todas as telas (Hoje, Quadro,
+ * Calendário, Serviços agendados, Carros, Fechar o dia, Visão geral), para abrir o detalhe e para as notificações.
+ * - Gerência (ehGerencia: admin, diretor, gerente e supervisor) vê tudo.
+ * - Os demais veem a sua área: o serviço cuja areaDoServico cruza os setores da pessoa, mais aquele em que ela está
+ *   na equipe, mais o que ela mesma agendou.
+ * Ver não é mexer: editar e mudar status continuam em `visivel` e nas capacidades do perfil.
+ * @param {object} agendamento @param {object} [usuario] padrão: a sessão
+ * @returns {boolean}
+ */
+export function vePorArea(agendamento, usuario) {
+  const u = usuarioOuSessao(usuario);
+  if (!u || !agendamento) return false;
+  if (ehGerencia(u)) return true;
+  if (agendamento.criadoPor && agendamento.criadoPor === u.id) return true;
+  if (pessoaNoServico(agendamento, u.id)) return true;
+  const meus = u.setores || [];
+  return meus.length > 0 && areaDoServico(agendamento).some((s) => meus.includes(s));
+}
+
+/**
+ * A regra de MEXER (2.3, revista em 16/12/2026): quem pode editar, mudar status, cancelar e reagendar, sempre junto
+ * das capacidades do perfil. verTudo mexe em tudo; verSetores mexe no serviço cuja areaDoServico cruza os setores
+ * dele, ou em que está; o perfil campo só no que ele está. Antes, serviço sem setor era de todos com verSetores; agora
+ * ele tem a área de quem está nele (ou de quem agendou). A supervisora (Rafaela) vê tudo por vePorArea e continua
+ * mexendo só no setor dela.
+ * @param {object} agendamento @param {object} [usuario] @returns {boolean}
  */
 export function visivel(agendamento, usuario) {
   const u = usuarioOuSessao(usuario);
   if (!u || !agendamento) return false;
   const caps = capsDe(u);
   if (caps.verTudo) return true;
-  if (caps.verSetores) return !agendamento.setorId || (u.setores || []).includes(agendamento.setorId) || pessoaNoServico(agendamento, u.id);
+  if (caps.verSetores) {
+    const meus = u.setores || [];
+    return areaDoServico(agendamento).some((s) => meus.includes(s)) || pessoaNoServico(agendamento, u.id);
+  }
   return pessoaNoServico(agendamento, u.id);
 }
 
 /**
- * Paridade com o grupo no feed de Hoje (decisão do dono, DIRECAO-2 seção 10, dúvida 2): no feed, todo perfil vê os
- * registros de todo mundo, com cliente e local, como já vê no grupo. A restrição de `visivel` continua valendo para
- * editar, para mudar status e para as demais telas. Só o lote 3 (tela Hoje) usa isto.
+ * O que as listas mostram (Hoje, Quadro, Fechar o dia, Carros e Visão geral). Até 15/12/2026 devolvia verdadeiro
+ * para todo mundo; desde 16/12/2026 é a regra de ver por área (vePorArea): o dono pediu que cada um veja a sua área,
+ * separada da dos colegas, e que só a gerência veja tudo. Fica o nome para não mexer nas telas que já chamam.
  * @param {object} agendamento @param {object} [usuario] @returns {boolean}
  */
 export function visivelNoFeed(agendamento, usuario) {
+  return vePorArea(agendamento, usuario);
+}
+
+/** O serviço de outra área na tela Carros e no estado do carro em Agendar (16/12/2026): o carro ocupado, sem dizer com quê. */
+export const TEXTO_OUTRA_AREA = 'Ocupado, outra área';
+
+/**
+ * A linha "Mostrando ..." que as telas põem embaixo do título para quem não é da gerência: o que aquela pessoa está
+ * vendo. Vazio para a gerência, que vê tudo.
+ * @param {object} [usuario] @returns {string} "Mostrando Comercial, Móveis e Decoração" ou "Mostrando só os seus serviços"
+ */
+export function textoDaArea(usuario) {
   const u = usuarioOuSessao(usuario);
-  return !!u && !!agendamento;
+  if (!u || ehGerencia(u)) return '';
+  const nomes = (u.setores || []).map((id) => SETORES.find((s) => s.id === id)).filter(Boolean).map((s) => s.nome.split(' e ')[0]);
+  return nomes.length ? 'Mostrando ' + juntarNomes(nomes) : 'Mostrando só os seus serviços';
 }
 
 /** Setores que o usuário enxerga (todos com verTudo). */
@@ -2038,10 +2151,10 @@ export function agendamentosEntre(isoIni, isoFim) {
   return saida.sort((a, b) => util.compararISO(a.data, b.data) || ordemHora(a, b));
 }
 
-/** Filtra por visivel(). */
+/** Filtra pela regra de ver (vePorArea, 16/12/2026): a gerência recebe tudo, os demais a sua área. */
 export function agendamentosVisiveis(lista, usuario) {
   const u = usuarioOuSessao(usuario);
-  return (lista || []).filter((a) => visivel(a, u));
+  return (lista || []).filter((a) => vePorArea(a, u));
 }
 
 /** Indisponibilidades do veículo, opcionalmente cruzando o intervalo de datas. */
@@ -2307,9 +2420,12 @@ export function notificar(n) {
       if (x.pedeCiente && x.link === n.link && (x.ts || 0) >= limite) for (const id of x.para || []) jaAvisados.add(id);
     }
   }
+  /* Visibilidade por área (16/12/2026): aviso de um serviço só vai para quem pode ver esse serviço. */
+  const servicoDoAviso = servicoDaNotificacao(n, colecaoViva('agendamentos'));
   const para = Array.from(new Set(n.para || [])).filter((id) => {
     const u = usuarios.find((x) => x.id === id);
     if (!u || !u.ativo) return false;
+    if (servicoDoAviso && !vePorArea(servicoDoAviso, u)) return false;
     if (!n.incluirAutor && autor && autor.id === id) return false;
     if (u.prefsNotif && u.prefsNotif[tipo] === false) return false;
     if (jaAvisados.has(id)) return false;
@@ -2424,17 +2540,39 @@ export function lerAvisosDeEquipe(servicoId, userId) {
   if (mudou) marcarSuja('notificacoes');
 }
 
-/** @param {string} userId @returns {object[]} mais recentes primeiro */
+/**
+ * O serviço a que uma notificação se refere: `servicoId`, ou o id de um link "#/servico/<id>". Null quando o aviso
+ * não é de serviço (sistema, pedido de agenda) ou o serviço já não existe.
+ * @param {object} n @param {object[]} agendamentos @returns {object|null}
+ */
+function servicoDaNotificacao(n, agendamentos) {
+  if (!n) return null;
+  const casou = /^#\/servico\/([^/?]+)/.exec(String(n.link || ''));
+  const id = n.servicoId || (casou ? casou[1] : null);
+  return id ? (agendamentos.find((a) => a.id === id) || null) : null;
+}
+
+/** As notificações da pessoa que ela ainda pode ver: o aviso de um serviço fora da área dela não aparece (16/12/2026). */
+function notificacoesVisiveis(userId) {
+  const u = colecaoViva('usuarios').find((x) => x.id === userId) || null;
+  const agendamentos = colecaoViva('agendamentos');
+  return colecaoViva('notificacoes').filter((n) => {
+    if (!(n.para || []).includes(userId)) return false;
+    const a = u ? servicoDaNotificacao(n, agendamentos) : null;
+    return !a || vePorArea(a, u);
+  });
+}
+
+/** @param {string} userId @returns {object[]} mais recentes primeiro, só as de serviços que a pessoa vê */
 export function minhasNotificacoes(userId) {
-  return colecaoViva('notificacoes')
-    .filter((n) => (n.para || []).includes(userId))
+  return notificacoesVisiveis(userId)
     .sort((a, b) => (b.ts || 0) - (a.ts || 0))
     .map(copia);
 }
 
-/** @param {string} userId @returns {number} */
+/** @param {string} userId @returns {number} não lidas, pela mesma regra de minhasNotificacoes */
 export function naoLidas(userId) {
-  return colecaoViva('notificacoes').filter((n) => (n.para || []).includes(userId) && !(n.lidaPor || []).includes(userId)).length;
+  return notificacoesVisiveis(userId).filter((n) => !(n.lidaPor || []).includes(userId)).length;
 }
 
 /** @param {string} id @param {string} userId */

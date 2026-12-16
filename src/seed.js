@@ -48,7 +48,7 @@
    definir"), e Marilene, Cleibiane e Maria Eduarda ganharam o apelido que o
    grupo usa (Nena, Clebi, Mari). Os registros foram refeitos para parecer
    uma semana do grupo, sempre com cliente e endereço FICTÍCIOS: hoje com
-   13 serviços de cortinas, móveis, decoração e Natal nas sete formas de
+   15 serviços de cortinas, móveis, decoração, Natal, flores e pós-venda nas sete formas de
    quando, equipes em dupla, despacho da vendedora para Éder e Ryan, um
    serviço com duas paradas, uma carona na 02, o Bongô com dois serviços em
    sequência, cientes dados e por dar, e dois serviços da véspera que
@@ -604,7 +604,7 @@ export function gerarSeed(hoje, agoraMin) {
   const agoraNoExpediente = hojeAberto && agoraMin >= 8 * 60 + 20 && agoraMin <= 18 * 60;
   const horaDoAgora = util.minParaHora(util.arredondarMin(agoraMin, 5, 'perto') - 20);
 
-  /* ================= Hoje: 13 serviços, como uma terça do grupo ================= */
+  /* ================= Hoje: 15 serviços, como uma terça do grupo ================= */
   const agendamentos = [
     /* A conta de cortinas despacha para o Éder e o Ryan (variante 1 da seção 2): hora na linha da Data, três lugares
        no mesmo serviço (o principal e duas paradas), Bongô. Os dois já deram ciente. */
@@ -703,6 +703,20 @@ export function gerarSeed(hoje, agoraMin) {
       veiculoId: 've4', responsaveis: JARDIM, equipeId: 'e3', criadoPor: 'u_ariane', cientes: JARDIM,
       obs: 'Parede verde do salão, 6 m². Levar a estrutura e as plantas permanentes.', obsConclusao: 'Parede montada e conferida com o gerente.',
       criadoEm: naVespera('17:15')
+    }),
+    /* Visibilidade por área (16/12/2026): um serviço de hoje da Floricultura, agendado pela florista, e um de
+       Pós-venda, agendado pelo administrativo, para que cada área tenha o que ver e a gerência veja todas juntas. */
+    agHoje({
+      id: 'a16', quando: 'hora', hora: '15:00', dur: 45, tipoId: 't_entrega_flores', setorId: 'flo',
+      clienteNome: 'Clínica Sorriso Atlântico', localTexto: 'Rua 300, 45, Meia Praia',
+      veiculoId: 've3', responsaveis: ['u_vilson'], criadoPor: 'u_luciana', cientes: ['u_vilson'],
+      obs: 'Arranjo de mesa para a recepção, com cartão. Entregar até as 16h.', criadoEm: hojeAs('09:20')
+    }),
+    agHoje({
+      id: 'a17', quando: 'hora', hora: '16:00', dur: 60, tipoId: 't_assistencia', setorId: 'pos',
+      clienteNome: 'Família Werner', localTexto: 'Ed. Bela Vista (Centro)',
+      responsaveis: ['u_luan'], criadoPor: 'u_lucimara', cientes: [],
+      obs: 'Porta do roupeiro desalinhada depois da montagem. Levar as dobradiças de reposição.', criadoEm: hojeAs('10:05')
     }),
 
     /* ---- Os dois da véspera que ninguém fechou: continuam "em andamento" e abrem a faixa "Fechar o dia" (4.2). ---- */

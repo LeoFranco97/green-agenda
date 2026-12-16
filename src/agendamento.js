@@ -509,14 +509,22 @@ function localFichaHTML(a) {
   return '<ol class="registrar-ficha-paradas">' + itens.join('') + '</ol>';
 }
 
-/** A posição na rota do carro no dia, com o serviço de antes e o de depois a um toque. */
-function rotaFichaHTML(a) {
+/**
+ * A posição na rota do carro no dia, com o serviço de antes e o de depois a um toque. O vizinho de outra área sai como
+ * "Ocupado, outra área", com o quando e sem abrir (visibilidade por área, 16/12/2026).
+ */
+function rotaFichaHTML(a, u) {
   const pos = regras.posicaoNaRota(a);
   if (!pos) return '';
   const carro = doCarro(nomeDoVeiculo(dados.veiculoPorId(pos.veiculoId)) || 'carro');
   const vizinho = (rotulo, id) => {
     const x = id ? servico(id) : null;
     if (!x) return '';
+    if (!dados.vePorArea(x, u)) {
+      return '<div class="registrar-ficha-vizinho registrar-ficha-vizinho-fechado">' +
+        '<span class="registrar-ficha-vizinho-rotulo">' + esc(rotulo) + '</span>' +
+        '<span class="registrar-ficha-vizinho-texto">' + esc([dados.TEXTO_OUTRA_AREA, dados.rotuloQuando(x)].filter(Boolean).join(', ')) + '</span></div>';
+    }
     return '<button type="button" class="registrar-ficha-vizinho" data-acao="abrir" data-id="' + esc(x.id) + '">' +
       '<span class="registrar-ficha-vizinho-rotulo">' + esc(rotulo) + '</span>' +
       '<span class="registrar-ficha-vizinho-texto">' + esc([tituloServico(x), dados.rotuloQuando(x)].filter(Boolean).join(', ')) + '</span>' + icone('direita', 16) + '</button>';
@@ -532,7 +540,7 @@ function rotaFichaHTML(a) {
     (vizinhos ? '<div class="registrar-ficha-vizinhos">' + vizinhos + '</div>' : '');
 }
 
-function veiculoFichaHTML(a) {
+function veiculoFichaHTML(a, u) {
   const veiculo = veiculoDe(a);
   const tipo = tipoDe(a);
   let principal;
@@ -541,7 +549,7 @@ function veiculoFichaHTML(a) {
   else if (String(a.veiculoTexto || '').trim()) principal = fichaForte(String(a.veiculoTexto).trim());
   else if (tipo && tipo.precisaVeiculo === 'sim' && !a.semCarroConfirmado) principal = '<span class="registrar-ficha-chips">' + ui.chip('Precisa de carro', 'cor-alerta', 'caminhao') + '</span>';
   else principal = fichaVazio('Sem carro');
-  return principal + rotaFichaHTML(a);
+  return principal + rotaFichaHTML(a, u);
 }
 
 /**
@@ -596,7 +604,7 @@ function fichaHTML(a, u, podeEditar) {
     linhaFichaHTML(ponte.ROTULOS.cliente, clienteFichaHTML(a)),
     linhaFichaHTML(ponte.ROTULOS.tipo, fichaForte(nomeTipo(a))),
     linhaFichaHTML(ponte.ROTULOS.local, localFichaHTML(a)),
-    linhaFichaHTML(ponte.ROTULOS.veiculo, veiculoFichaHTML(a)),
+    linhaFichaHTML(ponte.ROTULOS.veiculo, veiculoFichaHTML(a, u)),
     linhaFichaHTML(ponte.ROTULOS.equipe, equipeFichaHTML(a, u)),
     linhaFichaHTML(ponte.ROTULOS.status, statusFichaHTML(a))
   ];
@@ -768,6 +776,10 @@ function motivosHTML(a) {
  */
 function notaInternaHTML(a, u) {
   if (ehCampo(u)) return '';
+  /* Quem vê por área sem poder mexer (a supervisora num serviço de outro setor) lê a nota, mas não edita. */
+  if (!dados.visivel(a, u)) {
+    return a.notaInterna ? '<section class="secao"><div class="secao-titulo">Nota interna</div><p class="mudo">' + esc(a.notaInterna) + '</p></section>' : '';
+  }
   return '<section class="secao"><div class="secao-titulo">Nota interna</div>' +
     ui.campo({ id: 'nota-interna', rotulo: 'Só a loja vê esta nota', multilinha: true, valor: a.notaInterna || '', atributos: 'data-campo="notaInterna" rows="3" placeholder="Combinado com o cliente, cobrança, pendência de escritório"' }) +
     '<div class="btn-grupo"><button type="button" class="btn btn-secundario btn-pq" data-acao="salvar-nota" data-id="' + esc(a.id) + '">Salvar nota</button></div></section>';
@@ -776,7 +788,9 @@ function notaInternaHTML(a, u) {
 /** Bloco "Deste cliente" (DIRECAO 4.15): três passados e três futuros, sem criar tela de clientes. */
 function historicoClienteHTML(a) {
   if (!a.clienteId) return '';
-  const todos = repo.listar('agendamentos', (x) => x.clienteId === a.clienteId && x.id !== a.id)
+  const u = usuarioAtual();
+  /* Só o que quem olha pode ver (visibilidade por área, 16/12/2026). */
+  const todos = repo.listar('agendamentos', (x) => x.clienteId === a.clienteId && x.id !== a.id && dados.vePorArea(x, u))
     .sort((x, y) => util.compararISO(x.data, y.data) || String(x.horaInicio).localeCompare(String(y.horaInicio)));
   const hoje = util.hojeISO();
   const passados = todos.filter((x) => x.data < hoje).slice(-3);
@@ -837,7 +851,7 @@ export function telaDetalhe(ctx) {
   const u = ctx.usuario || usuarioAtual();
   const a = servico(params.id);
   if (!a) { telaErro(alvo, 'Serviço não encontrado', 'Ele pode ter sido removido ou o endereço está errado.'); return; }
-  if (!u || !podeVerServico(a, u)) { telaErro(alvo, 'Serviço fora do seu setor', 'Você só vê os serviços dos seus setores, os que agendou ou em que está alocado.'); return; }
+  if (!u || !podeVerServico(a, u)) { telaErro(alvo, 'Serviço de outra área', 'Você vê os serviços da sua área, os que agendou e aqueles em que está na equipe.'); return; }
   const acoes = regras.acoesDisponiveis(a, u);
   const passo = regras.proximoPasso(a, u);
   const podeEditar = podeEditarServico(a, u);
@@ -856,7 +870,7 @@ export function telaDetalhe(ctx) {
   const html = '<div class="detalhe">' + chipsDetalhe(a) + faixaCienteHTML(a, u) + faixaDetalhe(a, u, acoes) + fichaHTML(a, u, podeEditar) + contatoClienteHTML(a) +
     '<section class="secao"><div class="secao-titulo">Checklist</div>' + checklistHTML(a, { editavel: acoes.checklist }) + '</section>' +
     notaInternaHTML(a, u) + historicoClienteHTML(a) +
-    motivosHTML(a) + historicoHTML(a) + '</div>' + rodapeDetalheHTML(a, u, passo, acoes);
+    motivosHTML(a) + (verHistorico(a, u) ? historicoHTML(a) : '') + '</div>' + rodapeDetalheHTML(a, u, passo, acoes);
   ui.renderizar(alvo, html, (raiz) => {
     ligarChecklist(raiz, a.id);
     ui.delegar(raiz, '[data-acao]', 'click', (acao, el) => {
@@ -1017,9 +1031,21 @@ function podeEditarServico(a, u) {
   return regras.acoesDisponiveis(a, u).editar || ehAutorDoRegistro(a, u);
 }
 
-/** Ver o detalhe: a visibilidade de sempre, mais quem agendou (quem despacha não está na equipe e precisa acompanhar). */
+/**
+ * O histórico (auditoria) do serviço no detalhe fica com quem já o via antes da visibilidade por área: quem pode mexer
+ * (dados.visivel), quem agendou e quem tem a auditoria inteira. Abrir por área não amplia a auditoria (16/12/2026).
+ */
+function verHistorico(a, u) {
+  return !!a && !!u && (dados.visivel(a, u) || a.criadoPor === u.id || dados.pode('auditoria', u) === true);
+}
+
+/**
+ * Ver o detalhe: a regra de ver por área (16/12/2026, dados.vePorArea). A gerência abre tudo; os demais abrem o que é
+ * da sua área, aquilo em que estão e o que agendaram (quem despacha não está na equipe e precisa acompanhar). Abrir
+ * não é mexer: os botões de dentro seguem regras.acoesDisponiveis, que usa dados.visivel.
+ */
 function podeVerServico(a, u) {
-  return !!a && !!u && (dados.visivel(a, u) || a.criadoPor === u.id);
+  return !!a && !!u && dados.vePorArea(a, u);
 }
 
 /**
@@ -3581,8 +3607,13 @@ function estadoDoCarro(v, d, e) {
   }
   if (d.estado === 'indisponivel') return { tom: 'fora', curto: 'Indisponível', longo: 'Indisponível: ' + d.comTexto };
   const outro = d.comId ? servico(d.comId) : null;
-  const quem = outro ? dados.nomeDosResponsaveis(outro) : '';
   const livre = d.livreApartirDe ? ' Livre a partir das ' + d.livreApartirDe + '.' : '';
+  /* O carro é da empresa toda (visibilidade por área, 16/12/2026): de outra área, diz que está em uso, não com quem
+     nem onde. */
+  if (outro && !dados.vePorArea(outro, usuarioAtual())) {
+    return { tom: 'uso', curto: 'Em uso', longo: (d.estado === 'ocupado' ? 'Em uso' : 'Horário colado') + ', serviço de outra área.' + livre };
+  }
+  const quem = outro ? dados.nomeDosResponsaveis(outro) : '';
   if (d.estado === 'ocupado') {
     return { tom: 'uso', curto: quem ? 'Com ' + quem : 'Em uso', longo: 'Em uso' + (quem ? ' com ' + quem : '') + ': ' + d.comTexto + '.' + livre };
   }
@@ -3611,8 +3642,11 @@ function sequenciaHTML(e) {
       '<span class="registrar-seq-corpo"><span class="registrar-seq-titulo">' + esc(texto) + '</span>' +
       (sub ? '<span class="registrar-seq-sub">' + esc(sub) + '</span>' : '') + '</span></button>';
   };
-  const itens = rota.map((t) => linha(t.agendamento.id, String(t.posicao), tituloServico(t.agendamento),
-    [dados.rotuloQuando(t.agendamento), t.equipeTexto].filter(Boolean).join(', ')));
+  const u = usuarioAtual();
+  /* Serviço de outra área entra na ordem, mas só com o quando (visibilidade por área, 16/12/2026). */
+  const itens = rota.map((t) => (dados.vePorArea(t.agendamento, u)
+    ? linha(t.agendamento.id, String(t.posicao), tituloServico(t.agendamento), [dados.rotuloQuando(t.agendamento), t.equipeTexto].filter(Boolean).join(', '))
+    : linha(t.agendamento.id, String(t.posicao), dados.TEXTO_OUTRA_AREA, dados.rotuloQuando(t.agendamento))));
   const nenhum = linha('', '', carona ? 'Ainda não sei' : 'Sem ordem definida', carona ? '' : 'Entra na rota pela hora');
   const v = dados.veiculoPorId(carroDaRota(e));
   return '<div class="registrar-sequencia"><div class="registrar-subrotulo" id="ag-rotulo-seq">' + esc(titulo) + '</div>' +
@@ -4749,9 +4783,12 @@ function sequenciaConferenciaHTML(item, indice) {
     return '<div class="conferencia-sequencia"><p class="conferencia-suposicao">' + icone('info', 14) + '<span>' +
       esc(lido + '. ' + (carro ? 'Esse carro ainda não tem serviço neste dia: fica sem ordem definida.' : 'Escolha o veículo para ver a rota do dia.')) + '</span></p></div>';
   }
+  const u = usuarioAtual();
   const opcoes = [{ valor: '', rotulo: 'Sem ordem definida' }].concat(rota.map((t) => ({
     valor: t.agendamento.id,
-    rotulo: t.posicao + '. ' + [tituloServico(t.agendamento), dados.rotuloQuando(t.agendamento), t.equipeTexto].filter(Boolean).join(', ')
+    rotulo: t.posicao + '. ' + (dados.vePorArea(t.agendamento, u)
+      ? [tituloServico(t.agendamento), dados.rotuloQuando(t.agendamento), t.equipeTexto]
+      : [dados.TEXTO_OUTRA_AREA, dados.rotuloQuando(t.agendamento)]).filter(Boolean).join(', ')
   })));
   return '<div class="conferencia-sequencia"><p class="conferencia-suposicao">' + icone('info', 14) + '<span>' + esc(lido + '.') + '</span></p>' +
     selecaoConferenciaHTML('Encaixar depois de', 'conf-sequencia', indice, opcoes, campos.depoisDeId || '') + '</div>';
@@ -6145,7 +6182,7 @@ export function abrirMenuRapido(id) {
 /** Sheet "+N" com a lista de cartões de um cluster. @param {string[]} ids */
 export function abrirMaisBlocos(ids) {
   const u = usuarioAtual();
-  const lista = (ids || []).map(servico).filter((a) => a && dados.visivel(a, u));
+  const lista = (ids || []).map(servico).filter((a) => a && dados.vePorArea(a, u));
   if (!lista.length) return;
   const { el, fechar } = ui.abrirSheet({
     titulo: plural(lista.length, 'serviço neste horário', 'serviços neste horário'),

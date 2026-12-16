@@ -724,6 +724,10 @@
 .registrar-ficha-vizinho-rotulo { flex: none; width: 56px; font-size: var(--t-13); color: var(--texto-2); }
 .registrar-ficha-vizinho-texto { flex: 1 1 auto; min-width: 0; font-weight: 600; overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
 .registrar-ficha-vizinho .icone { flex: none; color: var(--texto-3); }
+/* Vizinho de outra área na rota (visibilidade por área, 16/12/2026): só o quando, sem abrir. */
+.registrar-ficha-vizinho-fechado { cursor: default; }
+.registrar-ficha-vizinho-fechado .registrar-ficha-vizinho-texto { font-weight: 400; color: var(--texto-2); }
+.registrar-ficha-vizinho-fechado:hover .registrar-ficha-vizinho-texto { color: var(--texto-2); }
 
 /* O ciente de cada pessoa da equipe: quem deu fica no acento, quem falta fica neutro. */
 .registrar-ciente-chip { height: 36px; padding-left: 6px; color: var(--texto); }

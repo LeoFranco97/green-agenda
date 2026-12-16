@@ -103,10 +103,26 @@ function periodoDaRota(ctx) {
   return { modo, data, tempo, hoje, valida, pedido };
 }
 
-/** { eixo:'pessoa'|'carro' } a partir de dados.prefs. */
+/** { eixo:'pessoa'|'carro', area:string } a partir de dados.prefs. `area` é o id do setor do filtro de área, ou '' (Todas). */
 function estadoVisao(usuario) {
   const p = usuario ? dados.prefs(usuario.id) : {};
-  return { eixo: p.visao && p.visao.eixo === 'carro' ? 'carro' : 'pessoa' };
+  const area = p.visao && typeof p.visao.area === 'string' && dados.SETORES.some((x) => x.id === p.visao.area) ? p.visao.area : '';
+  return { eixo: p.visao && p.visao.eixo === 'carro' ? 'carro' : 'pessoa', area };
+}
+
+/* ---- Filtro de área (visibilidade por área, 16/12/2026) ----
+   "Todas" e uma opção por setor que tenha serviço no período. A área do serviço é dados.areaDoServico (o setor, ou a
+   área de quem está nele quando não tem setor). Filtra números, linha do tempo, blocos e gráficos; a linha do tempo
+   continua agrupada pelo setor principal da pessoa. */
+
+/** O serviço passa no filtro de área? '' passa tudo. @param {object} a @param {string} area */
+const passaNaArea = (a, area) => !area || dados.areaDoServico(a).includes(area);
+
+/** Os setores que têm serviço no conjunto de itens, na ordem dos grupos da linha do tempo. @param {object[]} itens @returns {string[]} */
+function areasDosItens(itens) {
+  const achadas = new Set();
+  for (const it of itens || []) for (const s of dados.areaDoServico(it.a)) achadas.add(s);
+  return ORDEM_GRUPOS.filter((s) => achadas.has(s));
 }
 
 function salvarEstadoVisao(usuario, mudancas) {
@@ -186,10 +202,10 @@ function itemDoServico(a, agoraMs, hoje) {
   };
 }
 
-/** Os serviços de um dia que a pessoa enxerga (como o feed de Hoje), sem cancelados, já como itens. */
-function itensDoDia(iso, usuario, agoraMs, hoje) {
+/** Os serviços de um dia que a pessoa enxerga (como o feed de Hoje), sem cancelados, já como itens; com `area`, só os dela. */
+function itensDoDia(iso, usuario, agoraMs, hoje, area) {
   return dados.agendamentosDoDia(iso)
-    .filter((a) => a.status !== 'cancelado' && dados.visivelNoFeed(a, usuario))
+    .filter((a) => a.status !== 'cancelado' && dados.visivelNoFeed(a, usuario) && passaNaArea(a, area))
     .map((a) => itemDoServico(a, agoraMs, hoje))
     .sort(porInicio);
 }
@@ -285,7 +301,7 @@ function linhasPorCarro(iso, modelo, filtro) {
     const raias = { porId: new Map(r1.porId), total: Math.max(1, base + (caronas.length ? r2.total : 0)) };
     for (const [id, raia] of r2.porId) raias.porId.set(id, base + raia);
     return {
-      chave: v.id, veiculo: v, itens: trechos.concat(caronas), raias, total: rota.length,
+      chave: v.id, veiculo: v, itens: trechos.concat(caronas), raias, total: modelo.filtro && modelo.filtro.area ? trechos.length : rota.length,
       caronas: caronas.length, indisponibilidades: dados.indisponibilidadesDoVeiculo(v.id, iso, iso)
     };
   });
@@ -335,13 +351,14 @@ function diasDaSemana(iso, usuario) {
 function pendenciasDe(iso, modelo, usuario) {
   const { tempo, hoje, agoraMs } = modelo;
   const pessoaId = modelo.filtro && modelo.filtro.pessoaId;
+  const area = (modelo.filtro && modelo.filtro.area) || '';
   const daPessoa = (it) => !pessoaId || it.equipe.has(pessoaId);
   const linhas = [];
   if (tempo === 'passado') return linhas;
 
   const dias = tempo === 'semana' ? modelo.dias : [iso];
   const contemHoje = dias.includes(hoje);
-  const itensDe = (dia) => (dia === iso && tempo !== 'semana' ? modelo.itens : itensDoDia(dia, usuario, agoraMs, hoje)).filter(daPessoa);
+  const itensDe = (dia) => (dia === iso && tempo !== 'semana' ? modelo.itens : itensDoDia(dia, usuario, agoraMs, hoje, area)).filter(daPessoa);
 
   /* Atrasados: só existem para hoje. */
   if (contemHoje) {
@@ -351,8 +368,8 @@ function pendenciasDe(iso, modelo, usuario) {
 
   /* De dias anteriores: a mesma lista da faixa Fechar o dia de Hoje. Na semana, só os dias da semana que já passaram. */
   if (tempo === 'hoje' || tempo === 'semana') {
-    let abertos = regras.servicosParaFecharODia(hoje, { diasAtras: 7 }).filter((a) => a.data < hoje && dados.visivelNoFeed(a, usuario));
-    if (tempo === 'semana') abertos = contemHoje || dias[dias.length - 1] < hoje ? dados.agendamentosEntre(dias[0], dias[dias.length - 1]).filter((a) => a.data < hoje && regras.statusAtivo(a.status) && dados.visivelNoFeed(a, usuario)) : [];
+    let abertos = regras.servicosParaFecharODia(hoje, { diasAtras: 7 }).filter((a) => a.data < hoje && dados.visivelNoFeed(a, usuario) && passaNaArea(a, area));
+    if (tempo === 'semana') abertos = contemHoje || dias[dias.length - 1] < hoje ? dados.agendamentosEntre(dias[0], dias[dias.length - 1]).filter((a) => a.data < hoje && regras.statusAtivo(a.status) && dados.visivelNoFeed(a, usuario) && passaNaArea(a, area)) : [];
     const itens = abertos.map((a) => itemDoServico(a, agoraMs, hoje)).filter(daPessoa);
     if (itens.length) linhas.push({ id: 'anteriores', rotulo: 'De dias anteriores', titulo: 'De dias anteriores', unidade: 'servico', itens });
   }
@@ -553,10 +570,11 @@ function numerosDe(modelo, periodo, filtro) {
 /**
  * Uma leitura só do dia, sem DOM. Exportada para conferir no console.
  * @param {string} iso @param {object} [usuario] padrão: sessão @param {number} [agoraMs] padrão: agora
- * @param {{pessoaId?:string|null}} [filtro] filtro de pessoa: os números e as pendências contam só os serviços dela
+ * @param {{pessoaId?:string|null, area?:string}} [filtro] filtro de pessoa: os números e as pendências contam só os serviços
+ *   dela; `area` (id de setor) deixa só os serviços daquela área, e é ignorada quando o período não tem serviço dela
  * @returns {{ iso:string, hoje:string, tempo:'passado'|'hoje'|'futuro', eixo:{iniMin:number, fimMin:number, horas:number[], faixas:object[]},
  *   itens:object[], itensF:object[], pessoas:object[], semServico:object[], numeros:object[], pendencias:object[],
- *   fechado:object|null, agoraMs:number, agoraMin:number }}
+ *   fechado:object|null, agoraMs:number, agoraMin:number, areas:string[], area:string }}
  */
 export function dadosDaVisao(iso, usuario, agoraMs, filtro) {
   const u = usuario || dados.sessao.usuario();
@@ -567,16 +585,20 @@ export function dadosDaVisao(iso, usuario, agoraMs, filtro) {
   cacheVeiculos = null;
   cachePessoas = null;
   const tempo = dia < hoje ? 'passado' : dia > hoje ? 'futuro' : 'hoje';
-  const itens = itensDoDia(dia, u, agora, hoje);
-  const f = filtro || {};
+  const todos = itensDoDia(dia, u, agora, hoje);
+  const areas = areasDosItens(todos);
+  const f = Object.assign({}, filtro || {});
+  f.area = f.area && areas.includes(f.area) ? f.area : '';
+  const itens = f.area ? todos.filter((it) => passaNaArea(it.a, f.area)) : todos;
   const modelo = {
     iso: dia, hoje, tempo, agoraMs: agora, agoraMin: d.getHours() * 60 + d.getMinutes(), filtro: f,
     eixo: eixoDoDia(dia, itens.map((it) => it.a)),
     itens,
     itensF: f.pessoaId ? itens.filter((it) => it.equipe.has(f.pessoaId)) : itens,
     pessoas: pessoasDaVisao(dia, itens),
-    semServico: pessoasSemServico(dia, itens),
-    fechado: regras.motivoDiaFechado(dia)
+    semServico: pessoasSemServico(dia, itens).filter((p) => !f.area || (p.setores || []).includes(f.area)),
+    fechado: regras.motivoDiaFechado(dia),
+    areas, area: f.area
   };
   modelo.pendencias = pendenciasDe(dia, modelo, u);
   modelo.numeros = numerosDe(modelo, { modo: 'dia', data: dia, tempo, hoje }, f);
@@ -585,9 +607,10 @@ export function dadosDaVisao(iso, usuario, agoraMs, filtro) {
 
 /**
  * A semana que contém a data: dias, serviços por dia e por status, carga por pessoa, frota.
- * @param {string} iso @param {object} [usuario] padrão: sessão @param {number} [agoraMs] @param {{pessoaId?:string|null}} [filtro]
+ * @param {string} iso @param {object} [usuario] padrão: sessão @param {number} [agoraMs] @param {{pessoaId?:string|null, area?:string}} [filtro]
  * @returns {{ iso:string, hoje:string, tempo:'semana', dias:string[], itens:object[], itensF:object[], pessoas:object[],
- *   porDia:{iso:string, total:number, contagens:object}[], carga:object[], frota:object[], numeros:object[], pendencias:object[] }}
+ *   porDia:{iso:string, total:number, contagens:object}[], carga:object[], frota:object[], numeros:object[], pendencias:object[],
+ *   areas:string[], area:string }}
  */
 export function dadosDaSemana(iso, usuario, agoraMs, filtro) {
   const u = usuario || dados.sessao.usuario();
@@ -598,9 +621,12 @@ export function dadosDaSemana(iso, usuario, agoraMs, filtro) {
   cacheVeiculos = null;
   cachePessoas = null;
   const dias = diasDaSemana(base, u);
-  const f = filtro || {};
-  const itens = [];
-  for (const dia of dias) itens.push(...itensDoDia(dia, u, agora, hoje));
+  const todos = [];
+  for (const dia of dias) todos.push(...itensDoDia(dia, u, agora, hoje));
+  const areas = areasDosItens(todos);
+  const f = Object.assign({}, filtro || {});
+  f.area = f.area && areas.includes(f.area) ? f.area : '';
+  const itens = f.area ? todos.filter((it) => passaNaArea(it.a, f.area)) : todos;
   const itensF = f.pessoaId ? itens.filter((it) => it.equipe.has(f.pessoaId)) : itens;
 
   /* G1: por dia e por estado. Em dia que já passou, o que continua ativo vira "Ficou aberto". */
@@ -634,18 +660,18 @@ export function dadosDaSemana(iso, usuario, agoraMs, filtro) {
   const frota = dados.veiculosAtivos().map((v) => {
     let total = 0;
     const porCarro = dias.map((dia) => {
-      const n = regras.rotaDoCarro(v.id, dia).length;
+      const n = regras.rotaDoCarro(v.id, dia).filter((t) => passaNaArea(t.agendamento, f.area)).length;
       total += n;
       const expediente = regras.horarioDoDia(dia);
       const fora = !!expediente && dados.indisponibilidadesDoVeiculo(v.id, dia, dia).some((i) => i.de <= dia + 'T' + expediente.de && i.ate >= dia + 'T' + expediente.ate);
-      return { iso: dia, n, caronas: regras.caronasDoCarro(v.id, dia).length, fora };
+      return { iso: dia, n, caronas: regras.caronasDoCarro(v.id, dia).filter((c) => passaNaArea(c.agendamento, f.area)).length, fora };
     });
     return { veiculo: v, dias: porCarro, total };
   });
 
   const modelo = {
     iso: base, hoje, tempo: 'semana', agoraMs: agora, agoraMin: d.getHours() * 60 + d.getMinutes(), filtro: f,
-    dias, itens, itensF, pessoas: pessoasDaVisao(base, itens), semServico: [], porDia, carga, frota
+    dias, itens, itensF, pessoas: pessoasDaVisao(base, itens), semServico: [], porDia, carga, frota, areas, area: f.area
   };
   modelo.pendencias = pendenciasDe(base, modelo, u);
   modelo.numeros = numerosDe(modelo, { modo: 'semana', data: base, tempo: 'semana', hoje }, f);
@@ -688,6 +714,21 @@ function controlesHTML(periodo) {
       '<button type="button" class="btn-icone" id="geral-c-anterior" data-acao="geral-anterior" aria-label="' + (semana ? 'Semana anterior' : 'Dia anterior') + '">' + icone('voltar', 20) + '</button>' +
       '<button type="button" class="geral-data-rotulo" id="geral-c-data" data-acao="geral-data" aria-label="' + esc(rotulo + '. Ir para uma data') + '" title="Ir para uma data">' + esc(rotulo) + '</button>' +
       '<button type="button" class="btn-icone" id="geral-c-seguinte" data-acao="geral-seguinte" aria-label="' + (semana ? 'Semana seguinte' : 'Dia seguinte') + '">' + icone('direita', 20) + '</button>' +
+    '</div></div>';
+}
+
+/**
+ * O filtro de área (16/12/2026): "Todas" e um botão por setor que tem serviço no período, com o nome curto do setor
+ * ("Móveis", "Entrega"). Sem serviço nenhum no período, não aparece.
+ * @param {string[]} areas @param {string} area a ligada, ou ''
+ */
+function areasHTML(areas, area) {
+  if (!areas || !areas.length) return '';
+  const botao = (valor, rotulo) => '<button type="button" id="geral-a-' + esc(valor || 'todas') + '" data-acao="geral-area" data-valor="' + esc(valor) +
+    '" aria-pressed="' + ((area || '') === valor ? 'true' : 'false') + '">' + esc(rotulo) + '</button>';
+  return '<div class="geral-areas"><span class="geral-areas-rotulo" id="geral-areas-rotulo">Área</span>' +
+    '<div class="geral-seg geral-seg-area" role="group" aria-labelledby="geral-areas-rotulo">' +
+      botao('', 'Todas') + areas.map((id) => botao(id, dados.setorPorId(id).nome.split(' e ')[0])).join('') +
     '</div></div>';
 }
 
@@ -1592,10 +1633,10 @@ function graficoFrotaHTML(semana) {
 }
 
 /** G5. Por que não aconteceu? Não realizados dos últimos 30 dias por motivo, e os mais recentes. */
-function graficoMotivosHTML(iso, usuario) {
+function graficoMotivosHTML(iso, usuario, area) {
   const hoje = util.hojeISO();
   const ate = iso && iso < hoje ? iso : hoje;
-  const lista = dados.agendamentosEntre(util.addDias(ate, -29), ate).filter((a) => a.status === 'nao_realizado' && dados.visivelNoFeed(a, usuario));
+  const lista = dados.agendamentosEntre(util.addDias(ate, -29), ate).filter((a) => a.status === 'nao_realizado' && dados.visivelNoFeed(a, usuario) && passaNaArea(a, area));
   const cab = cabecalhoDoGrafico('Por que não aconteceu?', 'Serviços não realizados nos últimos 30 dias' + (ate === hoje ? '.' : ', até ' + util.fmtDataCurta(ate).replace(' ', ' de ') + '.'));
   if (!lista.length) return '<figure class="geral-g geral-g5" aria-label="Não realizados por motivo">' + cab + '<p class="geral-bloco-vazio">Nenhum serviço não realizado em 30 dias.</p></figure>';
   const grupos = Array.from(util.agrupar(lista, (a) => rotuloDoMotivo(a))).map(([rotulo, itens]) => ({ rotulo, n: itens.length })).sort((x, y) => y.n - x.n || x.rotulo.localeCompare(y.rotulo, 'pt-BR'));
@@ -1618,10 +1659,10 @@ function graficoMotivosHTML(iso, usuario) {
 
 /** O bloco dos gráficos: a semana que contém a data (G1, G2 e G4) e os não realizados de 30 dias (G5). */
 function semanaHTML(modelo, periodo, filtro, usuario) {
-  const semana = periodo.modo === 'semana' ? modelo : dadosDaSemana(periodo.data, usuario, modelo.agoraMs, { pessoaId: filtro.pessoaId });
+  const semana = periodo.modo === 'semana' ? modelo : dadosDaSemana(periodo.data, usuario, modelo.agoraMs, { pessoaId: filtro.pessoaId, area: filtro.area });
   const titulo = 'Semana de ' + rotuloDaSemana(semana.iso).replace(/ de (\S+)$/, (t, m) => ' de ' + util.MESES[util.MESES_ABR.indexOf(m)]);
   return '<section class="geral-semana" aria-label="' + esc(titulo) + '"><h2 class="geral-semana-titulo">' + esc(titulo) + '</h2>' +
-    '<div class="geral-graficos">' + graficoSemanaHTML(semana, filtro) + graficoCargaHTML(semana, estadoTela, filtro) + graficoFrotaHTML(semana) + graficoMotivosHTML(periodo.modo === 'dia' ? periodo.data : null, usuario) + '</div></section>';
+    '<div class="geral-graficos">' + graficoSemanaHTML(semana, filtro) + graficoCargaHTML(semana, estadoTela, filtro) + graficoFrotaHTML(semana) + graficoMotivosHTML(periodo.modo === 'dia' ? periodo.data : null, usuario, filtro.area) + '</div></section>';
 }
 
 /* ================================================================== */
@@ -1720,6 +1761,12 @@ function aoAgir(acao, el, periodo, usuario) {
       estadoTela.pessoaId = id && estadoTela.pessoaId !== id ? id : null;
       ui.rerender();
       break;
+    case 'geral-area':
+      salvarEstadoVisao(usuario, { area: valor && dados.SETORES.some((x) => x.id === valor) ? valor : '' });
+      estadoTela.foco = null;
+      estadoTela.rolagemX = null;
+      ui.rerender();
+      break;
     case 'geral-tirar-filtro':
       if (valor === 'pessoa' || valor === 'tudo') estadoTela.pessoaId = null;
       if (valor === 'foco' || valor === 'tudo') estadoTela.foco = null;
@@ -1771,11 +1818,13 @@ export function telaVisao(ctx) {
      não: ali a pessoa quer cair no mesmo lugar. */
   if (telaNova && !vindoDoDetalhe) estadoTela.rolagemX = null;
   const estado = estadoVisao(u);
-  const filtro = { pessoaId: estadoTela.pessoaId, foco: estadoTela.foco };
+  const filtro = { pessoaId: estadoTela.pessoaId, foco: estadoTela.foco, area: estado.area };
   const agoraMs = Date.now();
   const semana = periodo.modo === 'semana';
   const modelo = semana ? dadosDaSemana(periodo.data, u, agoraMs, filtro) : dadosDaVisao(periodo.data, u, agoraMs, filtro);
   if (filtro.pessoaId && !pessoaDe(filtro.pessoaId)) { estadoTela.pessoaId = null; filtro.pessoaId = null; }
+  /* A área lembrada vale só se o período tem serviço dela; sem, a tela mostra Todas e a preferência fica guardada. */
+  filtro.area = modelo.area;
 
   const controles = controlesHTML(periodo);
   const noCabecalho = window.innerWidth >= LARGURA_CONTROLES_NO_CABECALHO;
@@ -1793,7 +1842,7 @@ export function telaVisao(ctx) {
       acao: dados.pode('criarServico', u) ? { rotulo: 'Agendar', acao: 'registrar', valor: '' } : null
     });
   } else {
-    corpo = (noCabecalho ? '' : chips) +
+    corpo = areasHTML(modelo.areas, modelo.area) + (noCabecalho ? '' : chips) +
       numerosHTML(modelo.numeros, filtro.foco) +
       '<div class="geral-palco">' +
         agoraHTML(modelo, periodo, estadoTela, u) +

@@ -1232,6 +1232,28 @@ export function estadoVazio(opcoes) {
     '</div>';
 }
 
+/**
+ * A linha "Mostrando ..." (visibilidade por área, 16/12/2026), para o `extra` do cabeçalho, logo abaixo do título:
+ * diz a quem não é da gerência o que a tela está mostrando ("Mostrando Comercial, Móveis e Decoração", ou "Mostrando
+ * só os seus serviços" para quem não tem setor). Vazia para a gerência, que vê tudo.
+ * @param {object} [usuario] @returns {string} HTML ou ''
+ */
+export function linhaAreaHTML(usuario) {
+  const texto = dados.textoDaArea(usuario);
+  return texto ? '<div class="cab-linha cab-area"><p class="linha-area">' + esc(texto) + '</p></div>' : '';
+}
+
+/**
+ * A frase que explica uma tela vazia a quem não tem setor (visibilidade por área): sem setor, a pessoa só vê o que
+ * agendou e aquilo em que está na equipe. Vazia para quem tem setor ou é da gerência.
+ * @param {object} [usuario] @returns {string}
+ */
+export function explicacaoSemArea(usuario) {
+  const u = usuario || dados.sessao.usuario();
+  if (!u || dados.ehGerencia(u) || (u.setores || []).length) return '';
+  return 'Você ainda não tem setor no cadastro, então aqui aparecem só os serviços em que está na equipe e os que você agendou.';
+}
+
 /** Índice de cor do avatar (4.1): soma dos códigos do id módulo 8, mais 1. @param {string} id @returns {number} */
 function indiceAvatar(id) {
   let soma = 0;

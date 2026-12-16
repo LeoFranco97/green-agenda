@@ -13,7 +13,9 @@
    Nunca devolve index.html para requisição que não seja de navegação.
    VERSAO é escrita à mão a cada deploy. */
 
-const VERSAO = 'green-agenda-v14';
+const VERSAO = 'green-agenda-v15';
+/* -v15 desde 16/12/2026: visibilidade por área (cada um vê a sua área, a gerência vê tudo; filtro de área na
+   Visão geral; "Ocupado, outra área" em Carros). */
 /* -v14 desde 15/12/2026: revisão da Visão geral pelos critérios de aceite
    (nome em duas linhas na coluna colada, rolagem inicial ao voltar para a
    tela, frota inteira no celular, tabelas sem quebra de valor). Nenhum

@@ -146,6 +146,25 @@
   background: var(--fundo);
 }
 
+/* O filtro de área (16/12/2026): "Todas" e um botão por setor com serviço no
+   período. Fica no topo do conteúdo em qualquer largura; quando os setores não
+   cabem, a própria faixa rola de lado. No celular o segmento já tem 44 px. */
+.geral-areas {
+  display: flex;
+  align-items: center;
+  gap: var(--e2);
+  margin: 0 0 var(--e3);
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+.geral-areas::-webkit-scrollbar { display: none; }
+.geral-areas-rotulo {
+  flex: none;
+  font-size: var(--t-13);
+  font-weight: 600;
+  color: var(--texto-2);
+}
+
 .geral-filtros {
   display: flex;
   flex-wrap: wrap;
