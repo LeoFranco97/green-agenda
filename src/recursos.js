@@ -30,6 +30,7 @@ import * as ui from './ui.js';
 import { icone, ICONES } from './icones.js';
 import * as grade from './grade.js';
 import * as agendamento from './agendamento.js';
+import * as partes from './partes.js';
 
 const { esc } = util;
 const { repo } = dados;
@@ -592,8 +593,8 @@ function rotuloVeiculo(v) {
 
 function proximoIndiceCor() {
   const usados = new Set(dados.veiculosAtivos().map((v) => Number(v.indiceCor)));
-  for (let i = 1; i <= 5; i++) if (!usados.has(i)) return i;
-  return ((repo.listar('veiculos').length) % 5) + 1;
+  for (let i = 1; i <= util.CORES_CARRO; i++) if (!usados.has(i)) return i;
+  return ((repo.listar('veiculos').length) % util.CORES_CARRO) + 1;
 }
 
 function valoresVeiculo(v) {
@@ -2268,8 +2269,63 @@ function valoresUsuario(u) {
     sabLigado: !!e.sab, sabDe: e.sab ? e.sab.de : '08:30', sabAte: e.sab ? e.sab.ate : '12:30',
     domLigado: !!e.dom, domDe: e.dom ? e.dom.de : '08:00', domAte: e.dom ? e.dom.ate : '12:00',
     folgas: (e.folgas || []).slice(), novaFolga: '',
-    senha: '', senha2: ''
+    senha: '', senha2: '',
+    /* Partes liberadas (16/12/2026): uma caixa por parte, parte_<id>. Cadastro antigo sem `partes` nasce desmarcado. */
+    ...Object.fromEntries(partes.registradasLista().map((p) => ['parte_' + p.id, !!(u && Array.isArray(u.partes) && u.partes.includes(p.id))]))
   };
+}
+
+/* As partes que o perfil escolhido já dá à pessoa, sem liberação individual (pela regra podeVer de cada parte, com
+   a lista partes vazia). Pessoa inativa conta como ativa aqui: o bloco mostra o que o perfil dá, não o estado do login. */
+function partesPeloPerfil(perfil, original) {
+  const hipotese = Object.assign({}, original || {}, { perfil, ativo: true, partes: [] });
+  return partes.registradasLista().filter((p) => partes.podeVer(p.id, hipotese)).map((p) => p.id);
+}
+
+/* O bloco "Partes liberadas": uma caixa por parte. Quem já vê a parte pelo perfil vê a caixa marcada e travada, com
+   "Pelo perfil"; a caixa solta é a liberação individual, para quem o perfil não dá a parte. */
+function partesLiberadasHTML(f, original) {
+  const lista = partes.registradasLista();
+  if (!lista.length) return '';
+  const idsDoPerfil = partesPeloPerfil(f.perfil, original);
+  return '<div class="form-bloco" data-parte="partes-liberadas"><h2 class="form-bloco-titulo">Partes liberadas</h2>' +
+    '<p class="campo-ajuda mb2">A Agenda é de todo mundo. As partes que o perfil já dá aparecem marcadas. Marque as outras para liberar só para esta pessoa.</p>' +
+    '<div class="partes-liberadas" role="group" aria-label="Partes liberadas">' +
+    lista.map((p) => {
+      const id = 'f-parte-' + p.id;
+      const doPerfil = idsDoPerfil.includes(p.id);
+      const marcada = doPerfil || !!f['parte_' + p.id];
+      return '<label class="marcar partes-liberadas-item" for="' + esc(id) + '">' +
+        '<input type="checkbox" id="' + esc(id) + '" data-campo="' + esc('parte_' + p.id) + '"' + (marcada ? ' checked' : '') + (doPerfil ? ' disabled' : '') + '>' +
+        '<span class="caixa-marcar" aria-hidden="true">' + icone('check', 16) + '</span>' +
+        '<span class="partes-liberadas-texto"><span class="partes-liberadas-nome">' + esc(p.nome) + '</span>' +
+        (p.resumo ? '<span class="partes-liberadas-resumo">' + esc(p.resumo) + '</span>' : '') +
+        (doPerfil ? '<span class="partes-liberadas-perfil">Pelo perfil</span>' : '') + '</span></label>';
+    }).join('') +
+    '</div></div>';
+}
+
+/* A lista de partes que o formulário grava: as caixas marcadas, na ordem das partes. Sem a caixa no formulário (quem
+   chama salvarUsuario sem ela) vale o que o cadastro já tinha; id de parte que o app não conhece é preservado.
+   Parte que o perfil novo já dá não é gravada: liberação repetida sobreviveria a uma troca de perfil e deixaria a
+   pessoa rebaixada vendo a parte (o faturamento da Pousada, por exemplo). */
+function partesDoForm(f, original, perfil) {
+  const antes = original && Array.isArray(original.partes) ? original.partes : [];
+  const ids = partes.registradasLista().map((p) => p.id);
+  const doPerfil = perfil ? partesPeloPerfil(perfil, original) : [];
+  const marcadas = ids.filter((id) => !doPerfil.includes(id) && (('parte_' + id) in f ? !!f['parte_' + id] : antes.includes(id)));
+  return unicos(antes.filter((id) => !ids.includes(id)).concat(marcadas));
+}
+
+function nomesDasPartes(ids) {
+  return (ids || []).map((id) => (partes.porId(id) || { nome: id }).nome).join(', ') || 'Nenhuma';
+}
+
+/* Linha de auditoria das partes liberadas, com os nomes ("Pousada, Conferência") e não os ids. */
+function diffPartes(antes, depois) {
+  const a = nomesDasPartes(antes);
+  const d = nomesDasPartes(depois);
+  return a === d ? [] : [{ campo: 'partes', rotulo: 'Partes liberadas', antes: a, depois: d }];
 }
 
 function folgasHTML(f) {
@@ -2327,6 +2383,7 @@ export function formUsuario(ctx) {
         slotErro('escala') + '</div>' +
         '<div class="campo mt3"><span class="campo-rotulo">Folgas</span>' + folgasHTML(f) + '</div>' +
       '</div>' +
+      partesLiberadasHTML(f, original) +
       '<div class="form-bloco"><h2 class="form-bloco-titulo">' + (id ? 'Redefinir senha' : 'Senha') + '</h2>' +
         (id ? '<p class="campo-ajuda mb2">Deixe em branco para manter a senha atual.</p>' : '') +
         '<div class="linha-campos">' +
@@ -2347,6 +2404,11 @@ export function formUsuario(ctx) {
         f.campo = true;
         const sw = raiz.querySelector('[data-campo="campo"]');
         if (sw) sw.checked = true;
+      }
+      /* O perfil muda o que a pessoa vê: as caixas de Partes liberadas são desenhadas de novo. */
+      if (campo === 'perfil') {
+        const bloco = raiz.querySelector('[data-parte="partes-liberadas"]');
+        if (bloco) bloco.outerHTML = partesLiberadasHTML(f, original);
       }
     });
     const atualizarFolgas = () => { const caixa = raiz.querySelector('[data-parte="folgas"]'); if (caixa) caixa.outerHTML = folgasHTML(f); };
@@ -2444,6 +2506,9 @@ export async function salvarUsuario(dadosForm, opcoes = {}) {
     telefone: String(f.telefone || '').trim(),
     escala: montarEscala(f, original ? original.escala : null)
   };
+  /* Partes liberadas: o campo só passa a existir no cadastro quando alguma parte é marcada, ou se já existia. */
+  const partesLiberadas = partesDoForm(f, original, perfil);
+  if (partesLiberadas.length || (original && Array.isArray(original.partes))) doc.partes = partesLiberadas;
   if (!doc.nome) erro('nome', 'Escreva o nome');
   if (!doc.email || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(doc.email)) erro('email', 'Escreva um email válido');
   else if (repo.listar('usuarios', (x) => x.id !== id).some((x) => String(x.email || '').toLowerCase() === doc.email)) erro('email', 'Já existe um usuário com este email');
@@ -2466,12 +2531,12 @@ export async function salvarUsuario(dadosForm, opcoes = {}) {
   const gravado = repo.transacao(() => {
     if (original) {
       const depois = repo.atualizar('usuarios', id, doc);
-      const diff = dados.diffCampos(original, depois, campos).concat(diffEscala(original.escala, depois.escala));
+      const diff = dados.diffCampos(original, depois, campos).concat(diffEscala(original.escala, depois.escala), diffPartes(original.partes, depois.partes));
       if (diff.length) dados.auditar({ acao: 'usuario_editado', entidade: 'usuario', entidadeId: id, rotulo: depois.nome, campos: diff, motivo: null, setorId: null });
       return depois;
     }
     const novo = repo.criar('usuarios', Object.assign({ status: 'disponivel', prefsNotif: Object.assign({}, PREFS_NOTIF_PADRAO) }, doc));
-    dados.auditar({ acao: 'usuario_criado', entidade: 'usuario', entidadeId: novo.id, rotulo: novo.nome, campos: dados.diffCampos({}, novo, ['nome', 'cargo', 'email', 'perfil', 'setores', 'campo']), motivo: null, setorId: null });
+    dados.auditar({ acao: 'usuario_criado', entidade: 'usuario', entidadeId: novo.id, rotulo: novo.nome, campos: dados.diffCampos({}, novo, ['nome', 'cargo', 'email', 'perfil', 'setores', 'campo']).concat(diffPartes([], novo.partes)), motivo: null, setorId: null });
     return novo;
   });
   if (senha) {

@@ -25,6 +25,9 @@ import * as agendamento from './agendamento.js';
 import * as recursos from './recursos.js';
 import * as visao from './visao.js';
 import { atualizarLinhaAgora } from './grade.js';
+import * as partes from './partes.js';
+import * as pousada from './pousada/index.js';
+import * as conferencia from './conferencia/index.js';
 
 const { esc } = util;
 const $ = (seletor) => document.querySelector(seletor);
@@ -74,6 +77,7 @@ export async function iniciar() {
   agendamento.registrarTelasServico();
   recursos.registrarTelasRecursos();
   registrarTelasApp();
+  registrarPartes();
 
   iniciarConexao();
   iniciarEventosGlobais();
@@ -116,6 +120,19 @@ function iniciarNativo() {
       rotaLogin: ROTA_LOGIN
     }))
     .catch((erro) => console.error('nativo: ' + String(erro && erro.message ? erro.message : erro)));
+}
+
+/**
+ * As partes do sistema (16/12/2026): Pousada e Conferência entram ao lado da Agenda, no mesmo app e no mesmo login.
+ * Cada uma registra as próprias telas (todas com `parte` no registro da rota) e entra no registro de src/partes.js,
+ * que a casca usa para o seletor de parte e a guarda de rota usa para recusar a parte que a pessoa não vê.
+ */
+function registrarPartes() {
+  partes.definirRotaInicialAgenda((usuario) => telaInicialPara(usuario, window.innerWidth));
+  [pousada, conferencia].forEach((parte) => {
+    parte.registrarRotas();
+    partes.registrar(parte);
+  });
 }
 
 /** Registra as rotas próprias do app: login sem casca. */
@@ -199,6 +216,13 @@ export function guardaDeRota(destino) {
   if (d.rota === ROTA_LOGIN) return usuario ? telaInicialPara(usuario, window.innerWidth) : null;
   if (!usuario) return rotaLoginCom(hashAtual());
 
+  /* Parte que a pessoa não vê (Pousada sem ser da direção, Conferência no campo): volta para a tela inicial dela. */
+  const parteVedada = parteSemAcesso(d, usuario);
+  if (parteVedada) {
+    ui.toast(parteVedada.nome + ' não está liberada para você', 'erro');
+    return telaInicialPara(usuario, window.innerWidth);
+  }
+
   /* Modos da Agenda vedados ao campo voltam para Dia sem alarde (3.3). */
   const paraDia = redirecionamentoDoPerfilCampo(d, usuario);
   if (paraDia) return paraDia;
@@ -209,6 +233,14 @@ export function guardaDeRota(destino) {
     return telaInicialPara(usuario, window.innerWidth);
   }
   return null;
+}
+
+/** A parte da rota (pelo `parte` do registro, senão pelo ehRotaDaParte) quando a pessoa não pode vê-la; senão null. */
+function parteSemAcesso(destino, usuario) {
+  const tela = destino.tela || {};
+  const id = tela.parte || partes.parteDaRota(destino.rota);
+  if (!id || id === partes.AGENDA.id) return null;
+  return partes.podeVer(id, usuario) ? null : partes.porId(id);
 }
 
 /** Toda capacidade listada em tela.requer precisa estar no perfil. */

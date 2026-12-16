@@ -97,6 +97,7 @@ import { icone } from './icones.js';
 import * as grade from './grade.js';
 import * as agendamento from './agendamento.js';
 import * as whatsapp from './whatsapp.js';
+import { linhaDoDiaHTML as linhaDoTempoDoDiaHTML, ligarLinhaDoDia } from './hoje-linha.js';
 
 const { esc } = util;
 
@@ -124,10 +125,13 @@ const MODOS_CAMPO = ['dia', 'semana'];
 const ABAS_SERVICOS = [
   { id: 'proximos', rotulo: 'Próximos' },
   { id: 'pendentes', rotulo: 'Pendentes' },
-  { id: 'passados', rotulo: 'Passados' },
+  /* "Passados" virou "Histórico" em 16/12/2026; #/servicos/passados continua valendo e redireciona (ABAS_APELIDO). */
+  { id: 'historico', rotulo: 'Histórico' },
   { id: 'periodo', rotulo: 'Período' }
 ];
 const ABA_SERVICOS_PADRAO = 'proximos';
+/** Nomes antigos de aba que continuam abrindo a aba certa (links salvos, favoritos). */
+const ABAS_APELIDO = { passados: 'historico' };
 const EIXOS = [
   { id: 'veiculos', rotulo: 'Veículos' },
   { id: 'equipes', rotulo: 'Equipes' },
@@ -354,13 +358,14 @@ function rotaAgendaInicial(usuario) {
 /* ================================================================== */
 
 /**
- * Lista visível ao usuário e aprovada pelos filtros (cancelados só com filtro de status).
- * @param {object[]} lista @param {object} usuario @param {object} filtros @returns {object[]}
+ * Lista visível ao usuário e aprovada pelos filtros (cancelados só com filtro de status ou com `comCancelados`).
+ * @param {object[]} lista @param {object} usuario @param {object} filtros @param {{comCancelados?:boolean}} [opcoes] @returns {object[]}
  */
-export function agendamentosFiltrados(lista, usuario, filtros) {
+export function agendamentosFiltrados(lista, usuario, filtros, opcoes) {
   const u = usuario || dados.sessao.usuario();
   const f = normalizarFiltros(filtros);
-  const mostraCancelados = f.status.includes('cancelado');
+  /* `comCancelados`: a aba Histórico mostra o cancelado sem o filtro de status (16/12/2026). */
+  const mostraCancelados = f.status.includes('cancelado') || !!(opcoes && opcoes.comCancelados);
   return (lista || []).filter((a) => {
     if (!a || !dados.vePorArea(a, u)) return false;
     if (a.status === 'cancelado' && !mostraCancelados) return false;
@@ -940,6 +945,9 @@ function mudancaDeColuna(a, info) {
 async function soltarBloco(info, u) {
   const a = dados.agendamentoPorId(info.agendamentoId);
   if (!a) return;
+  /* Serviço fechado não se arrasta: editar os dados dele vale (correção), mas mudar de dia ou hora na grade é coisa de
+     serviço aberto. A correção do dia de um fechado passa pelo Editar, que só aceita dia que já chegou. */
+  if (!regras.statusAtivo(a.status)) { ui.toast('Serviço fechado não se move pela grade. Abra e use Corrigir ou Editar', 'erro'); return; }
   if (!regras.acoesDisponiveis(a, u).editar) { ui.toast('Você não pode mover este serviço', 'erro'); return; }
   const troca = mudancaDeColuna(a, info);
   if (troca.erro) { ui.toast(troca.erro, 'erro'); return; }
@@ -1360,11 +1368,12 @@ function botaoAcaoLinhaHTML(acao, id) {
  * coluna fixa, cliente e sub, recurso, estado em texto com ponto e o botão que
  * expande o detalhe na própria linha.
  * @param {object} a
- * @param {{expandido?:boolean, decisao?:boolean, motivo?:string, acoes?:string[], mostrarData?:boolean, usuario?:object}} [opcoes]
+ * @param {{expandido?:boolean, decisao?:boolean, motivo?:string, acoes?:string[], mostrarData?:boolean, usuario?:object, fechamento?:string}} [opcoes]
+ *   `fechamento`: "Concluído por Ryan às 11:42", a linha extra do Histórico
  * @returns {string}
  */
 export function linhaServicoHTML(a, opcoes = {}) {
-  const op = Object.assign({ expandido: false, decisao: false, motivo: '', acoes: [], mostrarData: false, usuario: null }, opcoes || {});
+  const op = Object.assign({ expandido: false, decisao: false, motivo: '', acoes: [], mostrarData: false, usuario: null, fechamento: '' }, opcoes || {});
   const u = op.usuario || dados.sessao.usuario();
   /* Os pares id mais texto e o rótulo simples de status (DIRECAO-2 2.2 e 6.3): a linha é leitura rápida,
      o rótulo interno completo fica no detalhe expandido e no CSV. */
@@ -1407,7 +1416,7 @@ export function linhaServicoHTML(a, opcoes = {}) {
   const quandoTexto = a.horaAproximada
     ? dados.rotuloPeriodo(a) + ', das ' + util.fmtIntervalo(a.horaInicio, a.horaFim)
     : util.fmtIntervalo(a.horaInicio, a.horaFim);
-  const aria = ['Abrir', dados.nomeDoServico(a), nomeCliente, util.fmtDataMedia(a.data), quandoTexto, rotuloEstado].filter(Boolean).join(', ');
+  const aria = ['Abrir', dados.nomeDoServico(a), nomeCliente, util.fmtDataMedia(a.data), quandoTexto, op.fechamento || rotuloEstado].filter(Boolean).join(', ');
   const idDetalhe = 'detalhe-linha-' + a.id;
 
   return '<div class="' + classes.join(' ') + '"' + (op.decisao ? ' data-decisao' : '') + (op.expandido ? ' data-ativo' : '') +
@@ -1418,6 +1427,8 @@ export function linhaServicoHTML(a, opcoes = {}) {
     '<button type="button" class="linha-servico-corpo" data-acao="abrir" data-id="' + esc(a.id) + '" aria-label="' + esc(aria) + '">' +
       '<span class="linha-servico-cliente">' + esc(nomeCliente || dados.nomeDoServico(a)) + '</span>' +
       '<span class="linha-servico-sub">' + partes.join('\u00a0· ') + '</span>' +
+      /* Histórico (16/12/2026): quem fechou e quando, embaixo, no tom do status. */
+      (op.fechamento ? '<span class="linha-servico-fechou' + (regras.statusAtivo(a.status) ? ' linha-servico-aberto' : '') + '">' + esc(op.fechamento) + '</span>' : '') +
     '</button>' +
     (recursoPartes.length ? '<span class="linha-servico-recurso">' + recursoPartes.join('') + '</span>' : '') +
     '<span class="linha-servico-estado">' + esc(rotuloEstado) + '</span>' +
@@ -1517,6 +1528,42 @@ function gruposPorDataHTML(lista, u, opcoes) {
   return html;
 }
 
+/**
+ * O cabeçalho de dia do Histórico, com o nome amigável: "Hoje", "Ontem", "seg, 14 de dez" (16/12/2026).
+ * @param {string} iso @param {number} qtd @returns {string}
+ */
+function grupoHistoricoHTML(iso, qtd) {
+  return '<h2 class="grupo-data grupo-data-historico">' + esc(util.rotuloDia(iso)) +
+    '<span class="grupo-data-qtd">' + esc(plural(qtd, 'serviço', 'serviços')) + '</span></h2>';
+}
+
+/**
+ * A lista do Histórico agrupada por dia, mais recente primeiro, cada linha com o selo do status e quem fechou e quando
+ * ("Concluído por Ryan às 11:42"), quando a auditoria ou o registro sabe. Toque abre o detalhe, como nas outras abas.
+ * @param {object[]} lista já ordenada @param {object} u @returns {string}
+ */
+function gruposDoHistoricoHTML(lista, u) {
+  const indice = regras.indiceDeFechamentos();
+  const hoje = util.hojeISO();
+  /* O que ficou aberto num dia que já passou também mora aqui (é de onde se fecha), marcado para não parecer fechado. */
+  const linha = (a, mostrarData) => linhaComDetalheHTML(a, u, {
+    mostrarData,
+    fechamento: regras.statusAtivo(a.status) ? 'Ficou em aberto, falta fechar' : agendamento.textoFechamento(a, indice)
+  });
+  let html = '';
+  for (const [chave, itens] of util.agrupar(lista, (a) => (a.data > hoje ? 'proximos' : a.data))) {
+    if (chave === 'proximos') {
+      /* Fechado com data que ainda não chegou (o cancelamento de um serviço da semana que vem): vai para o fim, num
+         grupo próprio, para o topo do Histórico ser sempre o que foi fechado hoje. */
+      html += '<h2 class="grupo-data grupo-data-historico">Próximos dias, já fechados<span class="grupo-data-qtd">' + esc(plural(itens.length, 'serviço', 'serviços')) + '</span></h2>' +
+        '<div class="servicos-lista">' + itens.map((a) => linha(a, true)).join('') + '</div>';
+      continue;
+    }
+    html += grupoHistoricoHTML(chave, itens.length) + '<div class="servicos-lista">' + itens.map((a) => linha(a, false)).join('') + '</div>';
+  }
+  return html;
+}
+
 /** Grupo "Precisa de decisão": mesmo cabeçalho, barra dourada e as ações dentro da linha (3.2). */
 function grupoDecisaoHTML(todos, u, opcoes = {}) {
   if (!todos.length) return '';
@@ -1549,9 +1596,16 @@ function listaDaAba(u, aba, filtros, periodo) {
   if (aba === 'pendentes') {
     return agendamentosFiltrados(dados.repo.listar('agendamentos', ehPendente), u, filtros).sort(porDataHora);
   }
-  if (aba === 'passados') {
+  if (aba === 'historico') {
+    /* Histórico (16/12/2026): todo serviço fechado (concluído, não realizado e cancelado) de qualquer dia, mais todo
+       serviço de dia anterior a hoje, sempre pela regra de ver por área. Cancelado entra aqui sem precisar do filtro de
+       status: é a lista de onde se corrige o que foi fechado. Mais recente primeiro. */
     const brutos = dados.repo.listar('agendamentos', (a) => a.data < hoje || regras.statusFinal(a.status));
-    return agendamentosFiltrados(brutos, u, filtros).sort((x, y) => porDataHora(y, x));
+    /* Hoje e os dias que passaram, do mais recente para trás; os fechados de data futura vão para o fim, do mais
+       próximo para o mais distante (gruposDoHistoricoHTML põe um cabeçalho só para eles). */
+    const futuro = (a) => (a.data > hoje ? 1 : 0);
+    return agendamentosFiltrados(brutos, u, filtros, { comCancelados: true })
+      .sort((x, y) => futuro(x) - futuro(y) || (futuro(x) ? porDataHora(x, y) : porDataHora(y, x)));
   }
   if (aba === 'periodo') {
     return agendamentosFiltrados(dados.agendamentosEntre(periodo.de, periodo.ate), u, filtros).sort(porDataHora);
@@ -1583,7 +1637,7 @@ function vazioDaAba(aba, termo, u) {
   const textos = {
     proximos: 'Nenhum serviço ativo de hoje em diante.',
     pendentes: 'Nada aguardando confirmação ou liberação.',
-    passados: 'Nenhum serviço concluído, cancelado ou anterior a hoje.',
+    historico: 'Nenhum serviço fechado nem de dia anterior. O que for concluído, não realizado ou cancelado aparece aqui.',
     periodo: 'Nenhum serviço nas datas escolhidas.'
   };
   return ui.estadoVazio({
@@ -1678,6 +1732,7 @@ export function telaServicos(ctx) {
   if (!u) { ui.irPara('#/entrar', { substituir: true }); return; }
   const params = ctx.params || {};
   const query = ctx.query || {};
+  if (ABAS_APELIDO[params.aba]) { ui.irPara(rotaServicos(ABAS_APELIDO[params.aba], query), { substituir: true }); return; }
   if (!ABAS_SERVICOS.some((x) => x.id === params.aba)) { ui.irPara(rotaServicos(ABA_SERVICOS_PADRAO, query), { substituir: true }); return; }
   const aba = params.aba;
   if (estadoTela.abaServicos !== aba) { estadoTela.abaServicos = aba; estadoTela.paginas = 1; }
@@ -1710,7 +1765,9 @@ export function telaServicos(ctx) {
     const faltam = restante.length - visiveis.length;
     naTela = decisao.map((x) => x.agendamento).concat(visiveis);
     if (!naTela.length) return vazioDaAba(aba, termo, u);
-    let html = grupoDecisaoHTML(decisao, u, { tudo: !!termo }) + gruposPorDataHTML(visiveis, u, {});
+    let html = aba === 'historico'
+      ? gruposDoHistoricoHTML(visiveis, u)
+      : grupoDecisaoHTML(decisao, u, { tudo: !!termo }) + gruposPorDataHTML(visiveis, u, {});
     if (faltam > 0) {
       html += '<div class="mt4"><button type="button" class="btn btn-secundario btn-cheio" data-acao="mais">' + icone('baixo', 18) +
         '<span>Mostrar mais ' + esc(plural(Math.min(faltam, PAGINA_SERVICOS), 'serviço', 'serviços')) + '</span></button></div>';
@@ -2006,6 +2063,33 @@ function linhaAmanhaHTML(u, rota) {
     '<span><strong>' + esc(textoAmanha(r)) + '</strong>' + (r.aguardando ? ', ' + esc(plural(r.aguardando, 'aguarda confirmação', 'aguardam confirmação')) : '') + '</span>' + icone('direita', 18) + '</a>';
 }
 
+/**
+ * A linha do Histórico no fim da tela Hoje (16/12/2026): quantos serviços foram fechados hoje (concluídos e não
+ * realizados de hoje, mais os de dias anteriores fechados hoje, pelo Fechar o dia), com o link para a aba Histórico,
+ * onde o fechado continua achável e corrigível. Mesma regra de ver por área das listas.
+ * @param {object} u @param {string} iso hoje @returns {string}
+ */
+function linhaHistoricoHTML(u, iso) {
+  const indice = regras.indiceDeFechamentos();
+  const conta = { concluido: 0, nao_realizado: 0 };
+  for (const a of dados.repo.listar('agendamentos', (x) => x.status === 'concluido' || x.status === 'nao_realizado')) {
+    if (a.data > iso || !dados.vePorArea(a, u)) continue;
+    if (a.data < iso) {
+      const f = regras.fechamentoDe(a, indice);
+      if (!f.quando || util.isoDe(new Date(f.quando)) !== iso) continue;
+    }
+    conta[a.status] += 1;
+  }
+  const total = conta.concluido + conta.nao_realizado;
+  const partes = [];
+  if (conta.concluido) partes.push(plural(conta.concluido, 'concluído', 'concluídos'));
+  if (conta.nao_realizado) partes.push(plural(conta.nao_realizado, 'não realizado', 'não realizados'));
+  const titulo = total ? 'Histórico: ' + plural(total, 'fechado hoje', 'fechados hoje') : 'Histórico: nenhum fechado hoje';
+  return '<a class="amanha-linha hoje-historico-linha" href="' + esc(rotaServicos('historico')) + '" aria-label="' + esc(titulo + (partes.length > 1 ? ', ' + partes.join(' e ') : '') + '. Ver histórico') + '">' +
+    icone('historico', 18) + '<span><strong>' + esc(titulo) + '</strong>' + (partes.length > 1 ? ', ' + esc(partes.join(' e ')) : '') + '</span>' +
+    '<span class="hoje-historico-ver">Ver histórico</span>' + icone('direita', 18) + '</a>';
+}
+
 function alternarReordenar(listaHoje) {
   if (estadoTela.reordenar) {
     const r = agendamento.definirOrdemRota(estadoTela.ordemTemp);
@@ -2237,6 +2321,8 @@ function ancorarPopover(painel, ancora) {
 function abrirStatusSimples(id, u, ancora) {
   const a = dados.agendamentoPorId(id);
   if (!a || !u) return;
+  /* Fechado não volta pelo seletor de um toque: a correção tem regra e motivo próprios (16/12/2026). */
+  if (regras.statusFinal(a.status)) { agendamento.abrirCorrigir(id); return; }
   const linhas = dados.STATUS_SIMPLES_TOQUE.map((chave) => {
     const info = dados.STATUS_SIMPLES[chave];
     const caminho = caminhoSimples(a, u, chave);
@@ -2372,14 +2458,15 @@ function textoDeQuemAgendou(a) {
 function chipStatusFeedHTML(a, u) {
   const chave = dados.statusSimples(a.status);
   const info = dados.STATUS_SIMPLES[chave];
-  const pode = dados.STATUS_SIMPLES_TOQUE.some((outro) => caminhoSimples(a, u, outro).ok);
+  /* Serviço fechado: o chip abre a folha "Corrigir" para quem pode corrigir (16/12/2026). */
+  const pode = regras.statusFinal(a.status) ? regras.acoesDisponiveis(a, u).corrigir : dados.STATUS_SIMPLES_TOQUE.some((outro) => caminhoSimples(a, u, outro).ok);
   /* Concluído é o único que troca o ponto pelos dois vistos (6.1): é o estado que a pessoa procura de
      longe na lista, e o ícone faz esse trabalho melhor que a cor sozinha. */
   const corpo = (chave === 'concluido' ? icone('checkduplo', 14) : '') + esc(info.rotulo);
   const comum = 'class="feed-status ' + esc(info.classe) + '"';
   if (!pode) return '<span ' + comum + '>' + corpo + '</span>';
   return '<button type="button" ' + comum + ' data-acao="feed-status" data-id="' + esc(a.id) +
-    '" aria-haspopup="dialog" aria-label="' + esc(info.rotulo + '. Trocar o estado') + '">' + corpo + '</button>';
+    '" aria-haspopup="dialog" aria-label="' + esc(info.rotulo + (regras.statusFinal(a.status) ? '. Corrigir' : '. Trocar o estado')) + '">' + corpo + '</button>';
 }
 
 function botaoPassoFeedHTML(a, u) {
@@ -3282,6 +3369,9 @@ export function telaHoje(ctx) {
      quem está sem serviço aparece no bloco final do Quadro, sem cobrança em destaque. O conflito de recurso continua. */
   const html = '<div class="' + (ehQuadro ? 'quadro' : 'feed col-760') + '">' +
     '<div class="hoje-topo">' + resumoDoFeedHTML(iso, lista, ehQuadro) + linhaOndeEstouHTML(u, iso) + '</div>' +
+    /* A linha do tempo do dia (src/hoje-linha.js), em todas as vistas e para todos os perfis, com a mesma lista do feed.
+       Sem serviço nenhum ela sai: o estado vazio da tela já diz isso, e dois vazios empilhados não dizem nada a mais. */
+    (lista.length ? linhaDoTempoDoDiaHTML(iso, lista, u) : '') +
     faixaCienteHTML(u) +
     faixaFecharODiaHTML(iso, u) +
     segmentoHojeHTML(vista) +
@@ -3289,6 +3379,7 @@ export function telaHoje(ctx) {
       ? quadroHTML(iso, u, estado, vazio)
       : (gestao ? faixaConflitosHTML(iso, lista, u) : '') + (lista.length ? grupos : vazio)) +
     linhaAmanhaHTML(u, rotaServicos('proximos')) +
+    linhaHistoricoHTML(u, iso) +
     '</div>';
 
   ui.renderizar(alvo, html, (raiz) => {
@@ -3330,6 +3421,7 @@ export function telaHoje(ctx) {
       if (acao === 'descer') { moverNaOrdem(id, 1); ui.rerender(); return; }
       agendamento.executarAcao(acao, id, { para: el.getAttribute('data-valor') });
     });
+    ligarLinhaDoDia(raiz);
   });
   /* Sem manterRolagem fixo: no rerender a rolagem já é preservada por ui.renderizar, e na primeira abertura
      (logo depois do login) a rolagem que sobrava da tela anterior escondia a linha de data sob o cabeçalho. */

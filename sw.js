@@ -13,7 +13,12 @@
    Nunca devolve index.html para requisição que não seja de navegação.
    VERSAO é escrita à mão a cada deploy. */
 
-const VERSAO = 'green-agenda-v16';
+const VERSAO = 'green-agenda-v18';
+/* -v18 desde 16/12/2026: partes do sistema. Pousada (src/pousada/, css/pousada.css) e Conferência
+   (src/conferencia/, css/conferencia.css) entraram ao lado da Agenda, com o registro src/partes.js, e entraram no
+   pré-cache. dados-locais/ (dados reais do HMAX e das conferências) nunca passa pelo cache: vai sempre à rede. */
+/* -v17 desde 16/12/2026: linha do tempo de hoje no topo da tela Hoje e Histórico com correção de serviço fechado.
+   css/hoje-linha.css e src/hoje-linha.js entraram no pré-cache. */
 /* -v16 desde 16/12/2026: quem colou a mensagem do grupo continua vendo e corrige (coladoPor), e quem agendou marca
    Concluído, Não realizado e Passar para amanhã. Nenhum arquivo novo no pré-cache. */
 /* -v15 desde 16/12/2026: visibilidade por área (cada um vê a sua área, a gerência vê tudo; filtro de área na
@@ -77,6 +82,9 @@ const PRE_CACHE = [
   './css/hoje.css',
   './css/quadro.css',
   './css/visao.css',
+  './css/hoje-linha.css',
+  './css/pousada.css',
+  './css/conferencia.css',
   './vendor/fontes/inter-latin-wght-normal.woff2',
   './vendor/fontes/inter-latin-ext-wght-normal.woff2',
   './src/app.js',
@@ -93,6 +101,28 @@ const PRE_CACHE = [
   './src/agendamento.js',
   './src/recursos.js',
   './src/visao.js',
+  './src/hoje-linha.js',
+  './src/partes.js',
+  /* Partes do sistema: os módulos da Pousada e da Conferência. */
+  './src/pousada/comum.js',
+  './src/pousada/contrato.js',
+  './src/pousada/demo.js',
+  './src/pousada/faturamento.js',
+  './src/pousada/fonte.js',
+  './src/pousada/index.js',
+  './src/pousada/mapa.js',
+  './src/pousada/modelo.js',
+  './src/pousada/painel.js',
+  './src/conferencia/comum.js',
+  './src/conferencia/demo.js',
+  './src/conferencia/detalhe.js',
+  './src/conferencia/fonte.js',
+  './src/conferencia/index.js',
+  './src/conferencia/lista.js',
+  './src/conferencia/local.js',
+  './src/conferencia/modelo.js',
+  './src/conferencia/nova.js',
+  './src/conferencia/valores.js',
   /* Nuvem: o módulo e a configuração são leves; o SDK (cerca de 1 MB) só é
      importado com a nuvem ligada, mas fica guardado para a primeira ativação
      e o app nativo funcionarem sem rede. */
@@ -243,6 +273,9 @@ self.addEventListener('fetch', (evento) => {
   let url;
   try { url = new URL(requisicao.url); } catch (erro) { return; }
   if (!/^https?:$/.test(url.protocol)) return;
+  /* Dados reais das partes (dados-locais/pousada-hmax.json e conferencias.json): sempre da rede, nunca do cache,
+     para nenhuma cópia velha (nem de outra pessoa) ficar guardada no aparelho. */
+  if (url.pathname.includes('/dados-locais/')) return;
 
   if (requisicao.mode === 'navigate') {
     evento.respondWith(responderNavegacao(requisicao));

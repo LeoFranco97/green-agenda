@@ -50,7 +50,7 @@
    --st-confirmado, --st-concluido, --st-a-caminho, --st-nao-realizado e
    --st-atrasado. Nada muda no tema claro.
 
-   --carro-1 a --carro-5 são fundo com --texto-inverso por cima e têm 4,5:1 ou
+   --carro-1 a --carro-7 são fundo com --texto-inverso por cima e têm 4,5:1 ou
    mais nos dois temas (valor próprio no escuro). --texto-3, --alerta,
    --st-aguardando, --st-reagendado e --st-cancelado também têm valor próprio
    no escuro.
@@ -108,9 +108,11 @@
 
   /* Carros: fundo do círculo da inicial (.chip-carro .inicial, .parada-num) com
      --texto-inverso por cima em 13 px, então todos têm 4,5:1 ou mais sobre o
-     texto (medido no claro: 9,20 / 5,00 / 5,58 / 4,87 / 5,21). */
+     texto (medido no claro: 9,20 / 5,00 / 5,58 / 4,87 / 5,21 / 5,54 / 6,84).
+     6 (terracota) e 7 (ameixa) entraram com a frota de sete carros, 16/12/2026. */
   --carro-1: #3a452b;  --carro-2: #836246;  --carro-3: #4a6575;
-  --carro-4: #8a6408;  --carro-5: #4c6a7a;
+  --carro-4: #8a6408;  --carro-5: #4c6a7a;  --carro-6: #9a4b36;
+  --carro-7: #6d4a5a;
 
   /* Tipografia: uma família só, Inter, variável de 400 a 700 (decisão final do
      diretor; a seção 1 da DIRECAO.md propunha Source Sans 3). A Playfair saiu
@@ -186,10 +188,11 @@
   --st-a-caminho: #809fb0;     --st-nao-realizado: #db8374;
   --st-atrasado: #db8374;
   /* Carros no escuro: --texto-inverso vira #1c231a, então os tons sobem para
-     manter 4,5:1 (medido: 5,73 / 6,87 / 7,02 / 6,92 / 5,74). */
+     manter 4,5:1 (medido: 5,73 / 6,87 / 7,02 / 6,92 / 5,74 / 6,99 / 6,56). */
   --carro-1: #8fa07a;          --carro-2: #c9a27f;
   --carro-3: #8fb0c2;          --carro-4: #d4a23a;
-  --carro-5: #7f9fb0;
+  --carro-5: #7f9fb0;          --carro-6: #e09a82;
+  --carro-7: #c49aab;
   /* Setores no escuro: os valores do claro reprovam contra o cartão #242d21
      (mov 1,40, ent 2,90, pos 2,74) e nenhum deles alcança 4,5:1 contra o
      --texto-inverso escuro, que é o que o avatar coloca por cima. Mesma

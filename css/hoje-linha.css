@@ -1,0 +1,612 @@
+/* Green Agenda, módulo estilo: css/hoje-linha.css
+   A linha do tempo de hoje (src/hoje-linha.js), o bloco desenhado da tela Hoje.
+   Classes com o prefixo hl-. Só tokens de css/tokens.css: nenhuma cor própria,
+   e o tema escuro vem de graça pelo data-tema.
+
+   Desenho:
+   - eixo horizontal de horas; no celular cada hora tem 64 px e o trilho rola
+     dentro do bloco, no desktop a hora tem no mínimo 48 px e o trilho ocupa a
+     largura da coluna (cabe sem rolar de 07h às 19h);
+   - cada serviço é uma fita arredondada na largura exata do horário, com a cor
+     do estado; o rótulo (ícone do setor, tipo, hora, cliente, equipe e carro)
+     vai dentro da fita quando cabe (hl-m-dentro); quando a fita é curta, ela
+     fica só com o medalhão do setor e o texto vai ao lado, fora da moldura,
+     depois do fim (hl-m-depois) ou, no fim do dia, antes do começo
+     (hl-m-antes). A borda nunca passa no meio do texto;
+   - acima de 4 faixas, o resto fica no "Mostrar mais" (hl-alem, hl-todas);
+   - sem hora marcada é a mesma fita, tracejada e mais clara, cobrindo o
+     período (a convenção da Visão geral e da grade);
+   - o que já passou fica com o fundo apagado e o fio do agora corta o trilho. */
+
+.hl {
+  --hl-pph: 48px;      /* largura mínima de uma hora */
+  --hl-alt: 52px;      /* altura de uma faixa */
+  --hl-vao: 8px;       /* espaço entre faixas */
+  margin: 0 0 var(--e4);
+  padding: var(--e4);
+  border: 1px solid var(--borda);
+  border-radius: var(--r-m);
+  background: var(--card);
+  color: var(--texto);
+}
+
+/* ---- Cabeçalho: título e "Ver como lista"; embaixo a contagem e o próximo; depois a legenda ---- */
+
+.hl-cab-linha {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--e3);
+  min-width: 0;
+}
+.hl-cab h2 {
+  margin: 0;
+  font-size: var(--t-16);
+  font-weight: 600;
+  line-height: 24px;
+}
+.hl-resumo {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 2px var(--e4);
+  margin: 2px 0 0;
+  font-size: var(--t-13);
+  line-height: 20px;
+}
+.hl-conta {
+  color: var(--texto-2);
+  font-variant-numeric: tabular-nums;
+}
+.hl-conta-link {
+  color: var(--st-concluido);
+  font-weight: 600;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.hl-conta-link:hover { color: var(--texto); }
+.hl-proximo { color: var(--texto); }
+.hl-proximo > span { color: var(--texto-2); }
+.hl-proximo b {
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+.hl-proximo-em_andamento > span { color: var(--alerta); font-weight: 600; }
+.hl-proximo-concluido {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--e1);
+  color: var(--st-concluido);
+}
+.hl-proximo-concluido > span { color: inherit; font-weight: 600; }
+
+/* ---- Legenda e "Ver como lista" ---- */
+
+.hl-legenda {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--e1) var(--e3);
+  margin: var(--e2) 0 var(--e3);
+  font-size: var(--t-12);
+  line-height: 16px;
+  color: var(--texto-2);
+}
+.hl-leg {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  white-space: nowrap;
+}
+.hl-leg-cor {
+  width: 14px;
+  height: 10px;
+  flex: none;
+  box-sizing: border-box;
+  border: 1.5px solid var(--hl-fio);
+  border-radius: 4px;
+  background-color: var(--hl-fundo);
+  background-image: var(--hl-img, none);
+}
+.hl-leg-aprox {
+  --hl-fio: var(--borda-forte);
+  --hl-fundo: transparent;
+  border-style: dashed;
+}
+.hl-link {
+  flex: none;
+  min-height: 32px;
+  margin-right: calc(-1 * var(--e1));
+  padding: 0 var(--e1);
+  border: 0;
+  border-radius: var(--r-s);
+  background: none;
+  color: var(--acao);
+  font: inherit;
+  font-size: var(--t-13);
+  font-weight: 600;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  cursor: pointer;
+}
+.hl-link:hover { color: var(--acao-hover); }
+
+/* ---- A pintura de cada estado (fita, amostra da legenda e item da lista) ---- */
+
+.hl-e-agendado {
+  --hl-fundo: var(--oliva-suave);
+  --hl-fio: var(--st-confirmado);
+  --hl-marca: var(--st-confirmado);
+}
+.hl-e-em_andamento {
+  --hl-fundo: var(--st-em-andamento-suave);
+  --hl-fio: var(--alerta);
+  --hl-marca: var(--alerta);
+}
+.hl-e-concluido {
+  --hl-fundo: var(--ok-suave);
+  --hl-fio: color-mix(in srgb, var(--st-concluido) 45%, transparent);
+  --hl-marca: var(--st-concluido);
+}
+.hl-e-nao_realizado {
+  --hl-fundo: var(--erro-suave);
+  --hl-fio: var(--st-nao-realizado);
+  --hl-marca: var(--st-nao-realizado);
+  --hl-img: repeating-linear-gradient(135deg, transparent 0 5px, color-mix(in srgb, var(--st-nao-realizado) 22%, transparent) 5px 6px);
+}
+
+/* ---- O trilho ---- */
+
+.hl-rolagem {
+  overflow-x: auto;
+  overflow-y: hidden;
+  overscroll-behavior-x: contain;
+  scrollbar-width: thin;
+  margin: 0 calc(-1 * var(--e2));
+  padding: 0 var(--e2) var(--e1);
+}
+.hl-rolagem[hidden],
+.hl-lista[hidden] { display: none; }
+
+.hl-trilho {
+  position: relative;
+  width: 100%;
+  min-width: calc(var(--horas) * var(--hl-pph));
+}
+
+.hl-horas {
+  position: relative;
+  height: 24px;
+  border-bottom: 1px solid var(--borda);
+}
+.hl-hora {
+  position: absolute;
+  bottom: 4px;
+  padding-left: 4px;
+  font-size: var(--t-12);
+  line-height: 16px;
+  color: var(--texto-2);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.hl-hora::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  bottom: -4px;
+  width: 1px;
+  height: 8px;
+  background: var(--borda-forte);
+}
+.hl-hora-passou { color: var(--texto-3); }
+.hl-hora-passou::before { background: var(--borda); }
+
+.hl-pista {
+  position: relative;
+  height: calc(var(--faixas-vis, var(--faixas)) * (var(--hl-alt) + var(--hl-vao)) + var(--hl-vao));
+}
+.hl-todas .hl-pista { height: calc(var(--faixas) * (var(--hl-alt) + var(--hl-vao)) + var(--hl-vao)); }
+.hl:not(.hl-todas) .hl-fita.hl-alem { display: none; }
+.hl-mais-faixas {
+  display: block;
+  margin: var(--e2) 0 0 calc(-1 * var(--e1));
+}
+.hl-mais-faixas[hidden] { display: none; }
+/* O fio de cada hora cheia e, por cima dele, o trecho do dia que já passou. */
+.hl-fundo {
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  background-image: linear-gradient(to right, var(--borda) 1px, transparent 1px);
+  background-size: calc(100% / var(--horas)) 100%;
+  pointer-events: none;
+}
+.hl-passado {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 0;
+  background: color-mix(in srgb, var(--fundo-2) 70%, transparent);
+}
+
+/* ---- A fita ---- */
+
+.hl-fita {
+  position: absolute;
+  top: calc(var(--hl-vao) + var(--f, 0) * (var(--hl-alt) + var(--hl-vao)));
+  z-index: 1;
+  height: var(--hl-alt);
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 12px;
+  background: none;
+  color: var(--texto);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+}
+.hl-fita:focus-visible {
+  outline: 2px solid var(--foco);
+  outline-offset: 2px;
+}
+.hl-barra {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: var(--b-ini, 0%);
+  width: var(--b-larg, 100%);
+  min-width: 30px;
+  box-sizing: border-box;
+  overflow: hidden;
+  border: 1.5px solid var(--hl-fio);
+  border-radius: 12px;
+  background-color: var(--hl-fundo);
+  background-image: var(--hl-img, none);
+  transition: box-shadow var(--transicao);
+}
+.hl-dir .hl-barra { left: auto; right: 0; }
+.hl-fita:hover .hl-barra { box-shadow: var(--sombra-2); }
+
+/* Sem hora marcada: a mesma fita, tracejada e mais clara, cobrindo o período. */
+.hl-aprox .hl-barra {
+  border-style: dashed;
+  background-color: color-mix(in srgb, var(--hl-fundo) 55%, transparent);
+}
+
+/* Em andamento: borda cheia, o pedaço já feito pintado e um pulso lento. */
+.hl-e-em_andamento .hl-barra {
+  border-width: 2px;
+  animation: hl-pulso 2.4s ease-in-out infinite;
+}
+.hl-progresso {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 0;
+  background: color-mix(in srgb, var(--st-em-andamento) 45%, transparent);
+}
+@keyframes hl-pulso {
+  0%, 100% { box-shadow: 0 0 0 0 color-mix(in srgb, var(--st-em-andamento) 0%, transparent); }
+  50% { box-shadow: 0 0 0 4px color-mix(in srgb, var(--st-em-andamento) 45%, transparent); }
+}
+
+/* Concluído fica discreto: texto mais leve, sem perder a leitura. */
+.hl-e-concluido .hl-rotulo { color: var(--texto-2); }
+.hl-e-concluido .hl-titulo { font-weight: 500; }
+
+/* A realizar que passou da hora de começar: contorno e faixa esquerda no tom de alerta. */
+.hl-atrasado .hl-barra {
+  border-color: var(--st-atrasado);
+  border-left-width: 4px;
+}
+
+/* ---- O rótulo ---- */
+
+.hl-rotulo {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: var(--r-ini, 0%);
+  width: var(--r-larg, 100%);
+  z-index: 1;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 2px;
+  min-width: 0;
+  padding: 0 8px 0 7px;
+  /* clip e não hidden: hidden faz do rótulo um contêiner de rolagem e o sticky das linhas abaixo deixaria de valer. */
+  overflow: hidden;
+  overflow: clip;
+  container-type: inline-size;
+  container-name: hl-rotulo;
+}
+.hl-dir .hl-rotulo { align-items: flex-end; }
+/* Texto ao lado da fita: sem moldura, colado nela (o vão já vem do módulo). */
+.hl-m-depois .hl-rotulo { padding: 0 2px 0 0; }
+.hl-m-antes .hl-rotulo { padding: 0 0 0 2px; }
+/* O medalhão mora na fita quando o texto vai ao lado. */
+.hl-barra > .hl-icone {
+  position: absolute;
+  top: 50%;
+  left: 2px;
+  transform: translateY(-50%);
+}
+.hl-l1,
+.hl-l2 {
+  align-self: flex-start;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  max-width: 100%;
+  white-space: nowrap;
+}
+.hl-dir .hl-l1,
+.hl-dir .hl-l2 { align-self: flex-end; }
+/* Dentro de fita longa ("Dia todo", "Tarde") as duas linhas grudam na borda esquerda do trilho quando ele rola: o
+   nome continua à vista com o agora no meio da tela. Não saem da fita. */
+.hl-m-dentro .hl-l1,
+.hl-m-dentro .hl-l2 {
+  position: sticky;
+  left: 8px;
+}
+.hl-l1 {
+  font-size: var(--t-13);
+  font-weight: 600;
+  line-height: 22px;
+}
+.hl-l2 {
+  font-size: var(--t-12);
+  line-height: 20px;
+  color: var(--texto-2);
+}
+.hl-titulo,
+.hl-cliente {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.hl-quando {
+  flex: none;
+  font-weight: 600;
+  color: var(--texto);
+  font-variant-numeric: tabular-nums;
+}
+.hl-e-concluido .hl-quando { color: var(--texto-2); }
+
+/* Rótulo apertado (fita no fim do dia, coluna estreita): saem primeiro as
+   bolinhas e depois o cliente; o carro fica, porque é o que se confere no pátio.
+   Tudo continua no aria-label da fita. */
+/* O módulo já mede o rótulo pelo texto e tira as bolinhas que não cabem; isto é a rede de segurança para coluna
+   mais estreita que a régua (desktop com a hora no mínimo). */
+@container hl-rotulo (max-width: 140px) {
+  .hl-l2 .hl-bolinhas { display: none; }
+}
+@container hl-rotulo (max-width: 96px) {
+  .hl-l2 .hl-cliente { display: none; }
+}
+
+/* O medalhão do setor, com a marca do estado no canto. */
+.hl-icone {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  width: 22px;
+  height: 22px;
+  border-radius: var(--r-pill);
+  background: var(--cor-setor, var(--acao));
+  color: var(--texto-inverso);
+}
+.hl-e-concluido .hl-icone { opacity: 0.75; }
+.hl-estado {
+  position: absolute;
+  right: -5px;
+  bottom: -4px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 14px;
+  height: 14px;
+  border: 1.5px solid var(--card);
+  border-radius: var(--r-pill);
+  background: var(--hl-marca);
+  color: var(--texto-inverso);
+}
+.hl-estado .icone { width: 9px; height: 9px; stroke-width: 3; }
+.hl-e-em_andamento .hl-estado { background: var(--st-em-andamento); color: var(--oliva-escuro); }
+
+.hl-tag-voce {
+  flex: none;
+  height: 18px;
+  padding: 0 6px;
+  border-radius: var(--r-pill);
+  background: var(--dourado);
+  color: var(--oliva-escuro);
+  font-size: var(--t-12);
+  font-weight: 700;
+  line-height: 18px;
+}
+
+/* As bolinhas da equipe: 20 px, encavaladas, com o aro da cor do cartão. */
+.hl-bolinhas {
+  display: inline-flex;
+  align-items: center;
+  flex: none;
+}
+.hl-bolinhas .avatar {
+  width: 20px;
+  height: 20px;
+  margin-left: -5px;
+  border: 1.5px solid var(--card);
+  font-size: var(--t-12);
+  font-weight: 600;
+  letter-spacing: 0;
+  box-sizing: content-box;
+}
+.hl-bolinhas .avatar:first-child { margin-left: 0; }
+.hl-bolinhas .hl-bolinha-livre {
+  background: var(--fundo-2);
+  color: var(--texto-2);
+}
+.hl-mais {
+  margin-left: 3px;
+  font-size: var(--t-12);
+  color: var(--texto-2);
+}
+
+/* O carro: o chip na cor do carro (a mesma do círculo do resto do app); carona vem vazada e tracejada. */
+.hl-carro {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  flex: none;
+  height: 20px;
+  padding: 0 7px 0 5px;
+  box-sizing: border-box;
+  border-radius: var(--r-pill);
+  background: var(--cor-carro, var(--fundo-2));
+  color: var(--texto-inverso);
+  font-size: var(--t-12);
+  font-weight: 600;
+}
+.hl-carro .icone { flex: none; }
+.hl-carro-livre {
+  background: var(--fundo-2);
+  color: var(--texto-2);
+}
+.hl-carro-carona {
+  border: 1.5px dashed var(--cor-carro, var(--borda-forte));
+  background: var(--card);
+  color: var(--texto);
+}
+
+/* ---- O fio do agora ---- */
+
+/* Atrás das fitas e dos rótulos (z-index 0, as fitas são 1): o fio não risca o texto ("Escolha de pa|péis"). */
+.hl-agora {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  z-index: 0;
+  width: 2px;
+  margin-left: -1px;
+  background: var(--acao);
+  box-shadow: 0 0 0 1px var(--card);
+  pointer-events: none;
+}
+.hl-agora span {
+  position: absolute;
+  top: 2px;
+  left: 50%;
+  transform: translateX(-50%);
+  padding: 1px 6px;
+  border-radius: var(--r-pill);
+  background: var(--acao);
+  color: var(--acao-texto);
+  font-size: var(--t-12);
+  font-weight: 600;
+  line-height: 16px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.hl-agora-ini span { left: 0; transform: translateX(-2px); }
+.hl-agora-fim span { left: auto; right: 0; transform: translateX(2px); }
+
+/* ---- A alternativa em lista ---- */
+
+.hl-lista {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.hl-lista li + li { border-top: 1px solid var(--borda); }
+.hl-lista-item {
+  display: flex;
+  align-items: center;
+  gap: var(--e3);
+  width: 100%;
+  min-height: var(--alt-toque);
+  padding: var(--e2) var(--e1);
+  border: 0;
+  background: none;
+  color: var(--texto);
+  font: inherit;
+  font-size: var(--t-14);
+  text-align: left;
+  cursor: pointer;
+}
+.hl-lista-item::before {
+  content: "";
+  flex: none;
+  width: 10px;
+  height: 10px;
+  box-sizing: border-box;
+  border: 1.5px solid var(--hl-fio);
+  border-radius: var(--r-pill);
+  background: var(--hl-marca);
+}
+.hl-lista-item:hover { background: var(--fundo); }
+.hl-lista-quando {
+  flex: none;
+  width: 7.5em;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+.hl-lista-texto {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  flex: 1 1 auto;
+}
+.hl-lista-texto b { font-weight: 600; }
+.hl-lista-texto small {
+  font-size: var(--t-13);
+  color: var(--texto-2);
+}
+
+/* ---- Sem serviço ---- */
+
+.hl-vazio {
+  display: flex;
+  align-items: center;
+  gap: var(--e3);
+  margin-top: var(--e3);
+  padding: var(--e3) var(--e4);
+  border-radius: var(--r-s);
+  background: var(--fundo);
+  color: var(--texto-2);
+  font-size: var(--t-14);
+}
+.hl-vazio .icone { flex: none; color: var(--dourado); }
+.hl-vazio p { margin: 0; }
+.hl-vazio b { color: var(--texto); font-weight: 600; }
+
+/* ---- Tema escuro: os dois verdes (A realizar e Concluído) ficavam parecidos; o concluído apaga, o a realizar acende ---- */
+
+:root[data-tema="escuro"] .hl-e-agendado {
+  --hl-fio: color-mix(in srgb, var(--st-confirmado) 85%, var(--texto));
+}
+:root[data-tema="escuro"] .hl-e-concluido {
+  --hl-fundo: var(--fundo-2);
+  --hl-fio: color-mix(in srgb, var(--st-concluido) 30%, transparent);
+}
+:root[data-tema="escuro"] .hl-fita.hl-e-concluido .hl-barra { opacity: 0.75; }
+:root[data-tema="escuro"] .hl-fita.hl-e-concluido .hl-rotulo { color: var(--texto-3); }
+:root[data-tema="escuro"] .hl-e-agendado .hl-barra { border-width: 2px; }
+
+/* ---- Celular: a hora ganha 64 px e o trilho rola dentro do bloco ---- */
+
+@media (max-width: 719px) {
+  .hl {
+    --hl-pph: 64px;
+    padding: var(--e3);
+  }
+  .hl-rolagem { margin: 0 calc(-1 * var(--e3)); padding: 0 var(--e3) var(--e1); }
+  .hl-lista-quando { width: 5.5em; }
+  .hl-legenda { gap: 2px var(--e3); }
+  .hl-lista-item { gap: var(--e2); }
+}

@@ -472,16 +472,20 @@ export function aplicarStatusSimples(id, destino, usuario, opcoes = {}) {
 }
 
 /**
- * Ações do menu "..." e dos cartões (8.4): editar, reagendar, cancelar, naoRealizado, concluir, duplicar, avisarAtraso, reabrir, liberar, trocarCarro, checklist.
+ * Ações do menu "..." e dos cartões (8.4): corrigir (serviço fechado, podeCorrigirFechado), editar, reagendar, cancelar, naoRealizado, concluir, duplicar, avisarAtraso, reabrir, liberar, trocarCarro, checklist.
  * @param {object} agendamento @param {object} usuario @returns {Object<string, boolean>}
  */
 export function acoesDisponiveis(agendamento, usuario) {
-  const vazio = { editar: false, reagendar: false, cancelar: false, naoRealizado: false, concluir: false, confirmar: false, duplicar: false, avisarAtraso: false, reabrir: false, liberar: false, trocarCarro: false, checklist: false, reordenarRota: false };
+  const vazio = { corrigir: false, editar: false, reagendar: false, cancelar: false, naoRealizado: false, concluir: false, confirmar: false, duplicar: false, avisarAtraso: false, reabrir: false, liberar: false, trocarCarro: false, checklist: false, reordenarRota: false };
   if (!agendamento || !usuario) return vazio;
   const ativo = statusAtivo(agendamento.status);
-  const editar = ativo && capNoServico('editarServico', agendamento, usuario).ok;
+  /* Serviço fechado (16/12/2026): editar os dados é da gerência e de quem agendou (podeCorrigirFechado), sem mudar o
+     status. Antes ninguém editava serviço encerrado sem reabrir. */
+  const correcao = ativo ? null : podeCorrigirFechado(agendamento, usuario);
+  const editar = ativo ? capNoServico('editarServico', agendamento, usuario).ok : !!(correcao && correcao.dados);
   const pendente = !!(agendamento.liberacao && agendamento.liberacao.estado === 'pendente');
   return {
+    corrigir: !!(correcao && correcao.status),
     editar,
     reagendar: podeTransitar(agendamento, 'reagendado', usuario).ok,
     cancelar: podeTransitar(agendamento, 'cancelado', usuario).ok,
@@ -496,6 +500,257 @@ export function acoesDisponiveis(agendamento, usuario) {
     checklist: ativo && capNoServico('checklist', agendamento, usuario).ok,
     reordenarRota: capNoServico('reordenarRota', agendamento, usuario).ok
   };
+}
+
+/* ---------------- Corrigir serviço fechado (16/12/2026) ---------------- */
+
+/**
+ * O que se corrige a partir de cada status final. Fica fora de TRANSICOES de propósito: a tabela é o fluxo do dia e
+ * alimenta a troca de um toque (menorCadeia, caminhoSimples) e o Fechar o dia; a correção é a volta atrás de quem
+ * marcou errado, com regra de quem pode própria. `soQuemManda`: só a gerência e quem agendou, nunca só por estar na
+ * equipe. `para` é o status interno gravado; A realizar pousa em confirmado, como o toque do feed.
+ */
+export const CORRECOES = {
+  concluido: [
+    { para: 'em_andamento', rotulo: 'Reabrir', sub: 'Volta para Em andamento, para terminar ou ajustar', confirmar: 'Reabrir' },
+    { para: 'nao_realizado', rotulo: 'Não realizado', sub: 'O serviço não foi feito', confirmar: 'Marcar não realizado' }
+  ],
+  nao_realizado: [
+    { para: 'concluido', rotulo: 'Concluído', sub: 'O serviço foi feito', confirmar: 'Marcar concluído' },
+    { para: 'confirmado', rotulo: 'A realizar', sub: 'Volta para a agenda, ainda por fazer', confirmar: 'Voltar para a realizar' }
+  ],
+  cancelado: [
+    { para: 'confirmado', rotulo: 'A realizar', sub: 'Desfaz o cancelamento e volta para a agenda', confirmar: 'Voltar para a realizar', soQuemManda: true }
+  ]
+};
+
+/** Os atalhos de um toque do motivo da correção, que é opcional. */
+export const MOTIVOS_CORRECAO = [
+  { id: 'marquei_errado', rotulo: 'Marquei errado' },
+  { id: 'faltou_terminar', rotulo: 'Faltou terminar' },
+  { id: 'cliente_pediu', rotulo: 'Cliente pediu ajuste' }
+];
+
+/**
+ * Por que a pessoa pode corrigir este serviço fechado, na ordem de quem pode mais: 'gerencia' (dados.ehGerencia; a
+ * supervisora só nos setores dela, que é o que dados.visivel diz), 'agendou' (quem criou ou colou do grupo,
+ * dados.agendouServico) ou 'equipe' (quem está alocado, mesmo do perfil campo). '' quando não pode, ou quando o
+ * serviço não está fechado. Sempre exige ver o serviço (dados.vePorArea).
+ * @param {object} a @param {object} u @returns {''|'gerencia'|'agendou'|'equipe'}
+ */
+export function papelNaCorrecao(a, u) {
+  if (!a || !u || !statusFinal(a.status) || !dados.vePorArea(a, u)) return '';
+  if (dados.ehGerencia(u) && dados.visivel(a, u)) return 'gerencia';
+  if (dados.agendouServico(a, u)) return 'agendou';
+  /* Estar na equipe só corrige o status para quem já mexe no status do serviço aberto (statusCampo no serviço): a
+     correção não pode dar mais poder que o fluxo do dia. Quem está na equipe sem statusCampo pede à gestão. */
+  if (pessoaNoServico(a, u) && capNoServico('statusCampo', a, u).ok) return 'equipe';
+  return '';
+}
+
+/** O despacho da loja (origem 'loja', ou sem origem, como na v2): depois de fechado, os dados ficam com a gerência. */
+const ehDespachoDaLoja = (a) => !a || !a.origem || a.origem === 'loja';
+
+/**
+ * O serviço que nasceu deste pelo "Reagendar agora" (ou Duplicar) e ainda está na agenda. Enquanto ele existir, o
+ * original não volta para A realizar nem para Concluído: ficariam dois serviços para o mesmo trabalho.
+ * @param {object} a @returns {object|null}
+ */
+export function sucessorAtivo(a) {
+  if (!a || !a.sucessorId) return null;
+  const s = dados.agendamentoPorId(a.sucessorId);
+  return s && statusAtivo(s.status) ? s : null;
+}
+
+/**
+ * Quem pode corrigir um serviço fechado (pedido do dono, 16/12/2026: "conclui um serviço, ele precisa ficar
+ * disponível, caso precise alterar algo"). `status`: trocar o status (gerência, quem agendou e quem está na equipe);
+ * `dados`: editar horário, equipe, carro, endereço e observação sem mexer no status (gerência e quem agendou).
+ * @param {object} a @param {object} u @returns {{status:boolean, dados:boolean, papel:string}}
+ */
+export function podeCorrigirFechado(a, u) {
+  const papel = papelNaCorrecao(a, u);
+  if (!papel) return { status: false, dados: false, papel: '' };
+  /* Quem agendou um despacho da loja só edita os dados depois de fechado se já edita despacho (editarServico sem
+     modificador): no andamento a atendente ('ateConfirmado') perde a edição, e o fechado não devolve. */
+  const agendouEdita = papel === 'agendou' && (!ehDespachoDaLoja(a) || dados.pode('editarServico', u) === true);
+  return { status: correcoesDe(a, u).some((c) => c.ok), dados: papel === 'gerencia' || agendouEdita, papel };
+}
+
+/**
+ * As opções de correção de status que esta pessoa tem, cada uma com `ok` e o `motivo` quando trava (Não realizado
+ * antes da data do serviço). Vazio para quem não pode corrigir.
+ * @param {object} a @param {object} u
+ * @returns {{para:string, rotulo:string, sub:string, confirmar:string, ok:boolean, motivo:string}[]}
+ */
+export function correcoesDe(a, u) {
+  const papel = papelNaCorrecao(a, u);
+  if (!papel) return [];
+  /* Já reagendado (o "Reagendar agora" do Não realizado criou outro serviço, que segue na agenda): voltar o original
+     para A realizar ou Concluído deixaria o mesmo trabalho duas vezes. Quem corrige é o serviço novo. */
+  const sucessor = a.status === 'nao_realizado' || a.status === 'cancelado' ? sucessorAtivo(a) : null;
+  const travaSucessor = sucessor ? 'Já reagendado para ' + util.fmtDataMedia(sucessor.data) + '. Corrija o serviço novo' : '';
+  return (CORRECOES[a.status] || [])
+    .filter((c) => !c.soQuemManda || papel !== 'equipe')
+    .map((c) => {
+      const futuro = c.para === 'nao_realizado' && a.data > util.hojeISO();
+      const motivo = futuro ? 'Só a partir da data do serviço' : (travaSucessor && (c.para === 'concluido' || c.para === 'confirmado') ? travaSucessor : '');
+      return { para: c.para, rotulo: c.rotulo, sub: c.sub, confirmar: c.confirmar, ok: !motivo, motivo };
+    });
+}
+
+/** O texto do motivo da correção: "Marquei errado", "Marquei errado: trocou o dia", "trocou o dia" ou ''. */
+export function textoMotivoCorrecao(motivo) {
+  if (!motivo) return '';
+  const item = MOTIVOS_CORRECAO.find((m) => m.id === motivo.opcao);
+  const texto = String(motivo.texto || '').trim();
+  return [item ? item.rotulo : '', texto].filter(Boolean).join(': ');
+}
+
+/* Os campos que a correção mexe e que o desfazer devolve. Os da folha de conclusão (observação, pendências,
+   aprovação, assinatura e checklist) entram também: desfazer a conclusão feita pela folha devolve o serviço como
+   estava, sem a observação da tentativa desfeita e com o checklist de antes (senão a próxima conclusão pulava a
+   folha). Campo que não existia no serviço (dado antigo) não é tocado. */
+const CAMPOS_FECHAMENTO = ['status', 'concluidoEm', 'motivoNaoRealizado', 'motivoCancelamento'];
+const CAMPOS_DA_FOLHA = ['obsConclusao', 'pendenciasConclusao', 'clienteAprovou', 'assinaturaId', 'checklist'];
+
+/** A foto dos campos de fechamento, para desfazer depois. @param {object} a @returns {object} */
+export function fotoDoFechamento(a) {
+  const foto = {};
+  for (const k of CAMPOS_FECHAMENTO) foto[k] = a && a[k] !== undefined ? a[k] : null;
+  for (const k of CAMPOS_DA_FOLHA) if (a && a[k] !== undefined) foto[k] = k === 'checklist' && Array.isArray(a[k]) ? a[k].map((x) => Object.assign({}, x)) : a[k];
+  return foto;
+}
+
+/**
+ * Corrige o status de um serviço fechado (16/12/2026): valida pela regra de quem pode (correcoesDe), grava numa
+ * transação e audita 'servico_corrigido' com o antes, o depois, quem e o motivo. Não notifica: devolve `notificar`
+ * para o chamador disparar depois da janela de desfazer, e `foto` para desfazerFechamento.
+ * @param {string} id @param {string} para status interno de CORRECOES @param {object} [usuario] padrão: a sessão
+ * @param {{motivo?:{opcao?:string, texto?:string}}} [opcoes]
+ * @returns {{ok:boolean, erro?:string, foto?:object, agendamento?:object, notificar:Function}}
+ */
+export function corrigirStatus(id, para, usuario, opcoes = {}) {
+  const u = usuario || dados.sessao.usuario();
+  const a = dados.agendamentoPorId(id);
+  const nada = () => {};
+  if (!a || !u) return { ok: false, erro: 'Serviço não encontrado', notificar: nada };
+  if (!statusFinal(a.status)) return { ok: false, erro: 'O serviço não está fechado', notificar: nada };
+  const opcao = correcoesDe(a, u).find((c) => c.para === para);
+  if (!opcao) return { ok: false, erro: papelNaCorrecao(a, u) ? 'Esta correção não é possível a partir de ' + dados.rotuloSimples(a.status).toLowerCase() : 'Você não pode corrigir este serviço', notificar: nada };
+  if (!opcao.ok) return { ok: false, erro: opcao.motivo, notificar: nada };
+  const motivoTexto = textoMotivoCorrecao(opcoes && opcoes.motivo);
+  const agoraMs = Date.now();
+  const foto = fotoDoFechamento(a);
+  const mudancas = { status: para, motivoNaoRealizado: null, motivoCancelamento: null };
+  if (para === 'concluido') mudancas.concluidoEm = Math.max(util.msDe(a.data, a.horaInicio), Math.min(agoraMs, util.msDe(a.data, '23:59')));
+  else mudancas.concluidoEm = null;
+  /* Não realizado sempre tem motivo gravado (a ficha mostra): na correção ele é o que a pessoa escreveu. */
+  if (para === 'nao_realizado') mudancas.motivoNaoRealizado = { opcao: 'outro', texto: motivoTexto || 'Corrigido depois de concluído', por: u.id, quando: agoraMs };
+  const depois = dados.repo.transacao(() => {
+    const novo = dados.repo.atualizar('agendamentos', id, mudancas);
+    dados.auditar({
+      acao: 'servico_corrigido', entidade: 'agendamento', entidadeId: id, userId: u.id, rotulo: descricaoCurta(novo),
+      campos: dados.diffCampos(a, novo, ['status']), motivo: motivoTexto || null, setorId: novo.setorId || null
+    });
+    return novo;
+  });
+  const notificar = () => {
+    const destinatarios = dados.gestoresIds().concat(depois.criadoPor || [], depois.setorId ? dados.supervisoresDoSetor(depois.setorId) : []);
+    dados.notificar({
+      tipo: 'status', titulo: 'Status corrigido',
+      texto: nomeCurto(u.nome) + ' corrigiu ' + descricaoCurta(depois) + ': ' + dados.rotuloSimples(a.status) + ' para ' + dados.rotuloSimples(para) + (motivoTexto ? '. ' + motivoTexto : ''),
+      para: unicos(destinatarios), link: '#/servico/' + id
+    });
+  };
+  return { ok: true, foto, agendamento: depois, notificar };
+}
+
+/**
+ * Desfaz um fechamento ou uma correção (toque em Desfazer): devolve os campos da `foto` (fotoDoFechamento) e audita
+ * 'status_desfeito'. Vale para quem pode corrigir o serviço como ele está agora, ou para quem acabou de fechá-lo
+ * (`deQuemFechou`), que só está desfazendo o próprio toque. `esperado` é o status que a ação deixou: se o serviço já
+ * mudou depois dela (outra correção, outro aparelho), o desfazer recusa em vez de devolver uma foto velha.
+ * @param {string} id @param {object} foto @param {object} [usuario] @param {{deQuemFechou?:boolean, esperado?:string}} [opcoes]
+ * @returns {{ok:boolean, erro?:string, agendamento?:object}}
+ */
+export function desfazerFechamento(id, foto, usuario, opcoes = {}) {
+  const u = usuario || dados.sessao.usuario();
+  const a = dados.agendamentoPorId(id);
+  if (!a || !u || !foto) return { ok: false, erro: 'Serviço não encontrado' };
+  if (opcoes && opcoes.esperado && a.status !== opcoes.esperado) return { ok: false, erro: 'O serviço mudou depois. Use Corrigir' };
+  if (a.status === foto.status) return { ok: true, agendamento: a };
+  if (!(opcoes && opcoes.deQuemFechou) && !podeCorrigirFechado(a, u).status && !(statusFinal(foto.status) && papelNaCorrecao(Object.assign({}, a, { status: foto.status }), u))) {
+    return { ok: false, erro: 'Você não pode desfazer neste serviço' };
+  }
+  const mudancas = {};
+  for (const k of CAMPOS_FECHAMENTO) mudancas[k] = foto[k] === undefined ? null : foto[k];
+  for (const k of CAMPOS_DA_FOLHA) if (k in foto) mudancas[k] = foto[k];
+  /* A assinatura colhida na tentativa desfeita não fica pendurada: sai junto. */
+  const assinaturaDesfeita = 'assinaturaId' in foto && a.assinaturaId && a.assinaturaId !== foto.assinaturaId ? a.assinaturaId : null;
+  const depois = dados.repo.transacao(() => {
+    if (assinaturaDesfeita) dados.repo.remover('assinaturas', assinaturaDesfeita);
+    const novo = dados.repo.atualizar('agendamentos', id, mudancas);
+    dados.auditar({
+      acao: 'status_desfeito', entidade: 'agendamento', entidadeId: id, userId: u.id, rotulo: descricaoCurta(novo),
+      campos: dados.diffCampos(a, novo, ['status']), motivo: null, setorId: novo.setorId || null
+    });
+    return novo;
+  });
+  return { ok: true, agendamento: depois };
+}
+
+/**
+ * Quem fechou o serviço e quando: o último registro da auditoria que mudou o status (é ele que deixou o status como
+ * está), ou, sem auditoria, o carimbo do motivo (não realizado, cancelado) e a hora da conclusão. Para o Histórico
+ * dizer "Concluído por Ryan às 11:42". `indice` (indiceDeFechamentos) evita varrer a auditoria serviço a serviço.
+ * @param {object} a @param {Map<string, {por:string|null, quando:number}>} [indice]
+ * @returns {{por:string|null, quando:number|null}}
+ */
+export function fechamentoDe(a, indice) {
+  if (!a) return { por: null, quando: null };
+  const visto = indice ? indice.get(a.id) : ultimoStatusAuditado(dados.auditoriaDe('agendamento', a.id));
+  if (visto && visto.quando) return { por: visto.por || null, quando: visto.quando };
+  const m = a.status === 'nao_realizado' ? a.motivoNaoRealizado : a.status === 'cancelado' ? a.motivoCancelamento : null;
+  if (m && (m.por || m.quando)) return { por: m.por || null, quando: m.quando || null };
+  if (a.status === 'concluido' && a.concluidoEm) return { por: null, quando: a.concluidoEm };
+  return { por: null, quando: null };
+}
+
+/**
+ * Quem deixou o status como está, pela pilha das mudanças: cada mudança de status empilha, e o "desfazer"
+ * ('status_desfeito') tira a última, porque devolve o status de antes dela. Assim, concluído por Ryan, corrigido e
+ * desfeito continua "Concluído por Ryan", e não "por quem desfez".
+ * @param {object[]} registros da auditoria de um serviço, em qualquer ordem @returns {{por:string|null, quando:number}|null}
+ */
+function ultimoStatusAuditado(registros) {
+  const pilha = [];
+  const ordem = (registros || []).filter((l) => (l.campos || []).some((c) => c.campo === 'status')).sort(dados.compararAuditoria);
+  for (const l of ordem) {
+    if (l.acao === 'status_desfeito') pilha.pop();
+    else pilha.push(l);
+  }
+  const ultimo = pilha[pilha.length - 1];
+  return ultimo ? { por: ultimo.userId || null, quando: ultimo.ts || null } : null;
+}
+
+/**
+ * Índice de quem mudou o status por último em cada serviço, numa passada só pela auditoria. Para listas (Histórico,
+ * linha da tela Hoje). @returns {Map<string, {por:string|null, quando:number}>}
+ */
+export function indiceDeFechamentos() {
+  const porServico = new Map();
+  const registros = dados.repo.listar('auditoria', (l) => l.entidade === 'agendamento' && (l.campos || []).some((c) => c.campo === 'status'));
+  for (const l of registros) {
+    if (!porServico.has(l.entidadeId)) porServico.set(l.entidadeId, []);
+    porServico.get(l.entidadeId).push(l);
+  }
+  const saida = new Map();
+  porServico.forEach((lista, id) => {
+    const visto = ultimoStatusAuditado(lista);
+    if (visto) saida.set(id, visto);
+  });
+  return saida;
 }
 
 /* ---------------- Conflitos ---------------- */

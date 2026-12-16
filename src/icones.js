@@ -99,7 +99,12 @@ export const ICONES = {
      os dois vizinhos: a "casa" tem telhado alto e porta estreita, a "oficina"
      tem telhado de duas águas e porta lisa. Aqui o telhado é raso e sai por
      fora da parede, que é o que se vê num depósito. */
-  galpao: '<path d="M2 10.5 5.5 4h13L22 10.5"/><path d="M4.5 10.5V21h15V10.5"/><rect x="8" y="13.5" width="8" height="7.5" rx="1"/><path d="M8 16.5h8M8 19h8"/>'
+  galpao: '<path d="M2 10.5 5.5 4h13L22 10.5"/><path d="M4.5 10.5V21h15V10.5"/><rect x="8" y="13.5" width="8" height="7.5" rx="1"/><path d="M8 16.5h8M8 19h8"/>',
+
+  /* Partes do sistema (16/12/2026): a cama é o ícone da Pousada e o gráfico de barras é o Faturamento dela. Vieram de
+     src/pousada/comum.js, onde a parte os desenhou antes de entrar no app; a Conferência usa a prancheta, acima. */
+  cama: '<path d="M3 18V6M3 13h18v5M21 18v-3"/><path d="M7 13v-2a2 2 0 0 1 2-2h3v4"/>',
+  grafico: '<path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/>'
 };
 
 /**

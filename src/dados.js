@@ -16,7 +16,7 @@
    sessão é do Firebase Auth. Com `ativo: false` nada disso é carregado. */
 
 import * as util from './util.js';
-import { gerarSeed, veiculoStrada, tipoLoja, equipeOficial, rodadaDezembro, SENHA_DEMO } from './seed.js';
+import { gerarSeed, veiculoStrada, tipoLoja, equipeOficial, rodadaDezembro, frotaComPlacas, SENHA_DEMO } from './seed.js';
 import { textoDaData } from './whatsapp.js';
 import * as nuvem from './nuvem.js';
 
@@ -30,7 +30,7 @@ import * as nuvem from './nuvem.js';
    4 desde 24/09/2026 (docs/redesign/DIRECAO-3.md, seção 2): coleção `presencas` (onde cada pessoa está no dia), apelidos e
    conta compartilhada em usuários, `responsavelTexto` em agendamentos e `config.locais` (loja e galpão).
    3 desde 22/09/2026 (docs/redesign/DIRECAO-2.md, seção 2): período e campos livres nos agendamentos, Strada e tipo "Loja". */
-export const VERSAO_ESQUEMA = 6;
+export const VERSAO_ESQUEMA = 7;
 
 /** Chaves de armazenamento. Prefixo único para limpar tudo com segurança. `presencas` entrou por último na v4: a ordem é usada para limpar e recriar. */
 export const CHAVES = {
@@ -231,7 +231,7 @@ export const TIPOS_NOTIFICACAO = {
 export const ACOES_AUDITORIA = {
   servico_criado: 'Serviço criado', servico_editado: 'Serviço editado', servico_reagendado: 'Reagendado',
   servico_cancelado: 'Cancelado', servico_nao_realizado: 'Não realizado', servico_concluido: 'Concluído',
-  servico_reaberto: 'Reaberto', servico_duplicado: 'Duplicado', status_alterado: 'Status alterado',
+  servico_reaberto: 'Reaberto', servico_corrigido: 'Status corrigido', servico_duplicado: 'Duplicado', status_alterado: 'Status alterado',
   status_desfeito: 'Status desfeito', checklist_alterado: 'Checklist', conflito_justificado: 'Conflito justificado',
   liberacao_pedida: 'Liberação pedida', liberacao_concedida: 'Liberação concedida', atraso_avisado: 'Atraso avisado',
   rota_reordenada: 'Rota reordenada', veiculo_criado: 'Veículo criado', veiculo_editado: 'Veículo editado',
@@ -609,6 +609,41 @@ function frotaV6(veiculos) {
 }
 
 /**
+ * As placas que o dono informou em 16/12/2026, para quem já tinha dados. Casa só pelo id fixo do seed (ve1 a ve7):
+ * carro sem placa ganha a placa oficial, a não ser que outro carro já use essa placa (placa repetida continua barrada,
+ * como no formulário); placa que o usuário digitou fica. A 02 e a 06 ganham o nome e o tipo novos (Jumpy 02, Expert 06,
+ * Furgão) só quando ainda têm exatamente o nome e o tipo de antes. Os apelidos de leitura somam. A Master e a Jumpy 01
+ * entram quando não existe carro com o mesmo id, apelido ou placa. Nada é apagado.
+ */
+function frotaV7(veiculos) {
+  const frota = frotaComPlacas(agora());
+  const placaDe = (v) => String((v && v.placa) || '').trim().toUpperCase();
+  const usadas = new Set(veiculos.map(placaDe).filter(Boolean));
+  const saida = veiculos.map((v) => {
+    const oficial = v && frota.veiculos.find((x) => x.id === v.id);
+    if (!oficial) return v;
+    const novo = Object.assign({}, v, { apelidos: Array.isArray(v.apelidos) ? v.apelidos.slice() : [] });
+    let mudou = false;
+    const antes = frota.semPlaca[v.id];
+    if (antes && mesmoTexto(v.nome, antes.nome)) {
+      novo.nome = oficial.nome;
+      if (mesmoTexto(v.tipo, antes.tipo)) novo.tipo = oficial.tipo;
+      mudou = true;
+    }
+    if (!placaDe(v) && oficial.placa && !usadas.has(oficial.placa)) {
+      novo.placa = oficial.placa; usadas.add(oficial.placa); mudou = true;
+    }
+    for (const ap of oficial.apelidos) if (!novo.apelidos.some((x) => mesmoTexto(x, ap))) { novo.apelidos.push(ap); mudou = true; }
+    return mudou ? Object.assign(novo, { alteradoEm: agora(), versao: (v.versao || 1) + 1 }) : v;
+  });
+  for (const oficial of frota.veiculos) {
+    const existe = saida.some((v) => v && (v.id === oficial.id || mesmoTexto(v.apelido, oficial.apelido) || placaDe(v) === oficial.placa));
+    if (!existe) saida.push(oficial);
+  }
+  return saida;
+}
+
+/**
  * Fran e Luan entram na equipe (cargo "Trabalho a definir", perfil campo) e três pessoas ganham o apelido que o grupo
  * usa: Nena (Marilene), Clebi (Cleibiane) e Mari (Maria Eduarda). Só acrescenta: apelido que já existe não se repete,
  * e quem já tem o id ou o email não é criado de novo. A senha de demonstração dos dois nasce em repo.iniciar.
@@ -713,6 +748,12 @@ export const MIGRACOES = {
       veiculos: frotaV6(lista('veiculos')),
       usuarios: equipeV6(lista('usuarios'))
     });
+  },
+  /* 6 para 7 (placas da frota, 16/12/2026): só acrescenta. Carro sem placa ganha a placa que o dono informou, a 02 e a
+     06 ganham o modelo no nome quando ninguém renomeou, e a Master e a Jumpy 01 entram (frotaV7). */
+  6: (d) => {
+    const lista = (nome) => (Array.isArray(d[nome]) ? d[nome] : []);
+    return Object.assign({}, d, { veiculos: frotaV7(lista('veiculos')) });
   }
 };
 

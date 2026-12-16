@@ -32,6 +32,13 @@
    o dia de cada carro, na barra inferior e na lateral. O Calendário saiu da
    barra inferior e continua na lateral do desktop e na tela Conta.
 
+   Partes do sistema (16/12/2026): o app passou a ter partes (Agenda, Pousada,
+   Conferência; registro em src/partes.js). A parte atual sai da rota. Quem vê
+   mais de uma tem o seletor no topo da lateral (desktop) e o chip com o nome
+   da parte no cabeçalho de cada tela (celular, abre a folha "Partes do
+   sistema"); lateral e barra inferior mostram só os itens da parte atual.
+   Quem só vê a Agenda não vê nada disso e a casca fica como era.
+
    Convenções internas deste módulo:
    - Ações próprias da casca usam data-acao com prefixo "ui:" (ui:voltar,
      ui:notificacoes, ui:nav, ui:registrar, ui:agendar, ui:fechar-sheet,
@@ -45,6 +52,7 @@ import * as util from './util.js';
 import * as dados from './dados.js';
 import { icone } from './icones.js';
 import { logoMarca } from './logo.js';
+import * as partes from './partes.js';
 
 const { esc } = util;
 const $ = (seletor) => document.querySelector(seletor);
@@ -514,6 +522,7 @@ let faixaLargura = null;
 const focoPorHash = new Map(); /* hash da tela deixada -> {el, seletor} do controle que disparou a navegação */
 const FOCO_MAX = 60;
 let voltando = false;          /* a próxima rota vem de voltar() ou do botão voltar do navegador */
+let parteAtualId = null;       /* id da parte em que a pessoa está (src/partes.js); null antes da primeira rota */
 
 function segmentosDe(caminho) {
   return String(caminho || '').replace(/^#/, '').split('/').filter(Boolean);
@@ -757,7 +766,9 @@ function aplicarCasca(destino) {
 function marcarNavAtual() {
   const atual = estadoBase && camadaAberta ? estadoBase : estadoRota;
   /* O hash real (não o padrão da rota) distingue #/agenda/lista das outras visões. */
-  let chave = chaveNavDe(atual ? (atual.hash || atual.rota) : '');
+  const hash = atual ? (atual.hash || atual.rota) : '';
+  const parte = parteAtual();
+  let chave = parte !== partes.AGENDA.id && partes.parteDaRota(hash) === parte ? chaveMenuParte(parte, hash) : chaveNavDe(hash);
   /* Perfil campo não tem Calendário na barra: a agenda dele é o destino de Serviços. */
   if (chave === 'agenda' && ehPerfilCampo(navUsuario)) chave = 'servicos';
   document.querySelectorAll('#nav-inferior .nav-item, #nav-lateral .nav-item').forEach((el) => {
@@ -815,6 +826,8 @@ function tratarRota() {
   if (modalAtual) fecharModal();
   const novaTela = hash !== ultimoHashTratado;
   const usuario = dados.sessao.usuario();
+  /* A parte é decidida antes do render, para o chip do cabeçalho já sair com o nome certo. */
+  entrarNaParteDa(destino.hash);
   aplicarCasca(destino);
 
   if (usaCamada(destino.tela)) {
@@ -844,6 +857,7 @@ function tratarRota() {
        #/servicos/periodo): a rota de dentro já tratou tudo, inclusive o título. */
     if (hashCorrente() !== hash) return;
     estadoRota = destino;
+    partes.lembrar(navUsuario, destino.hash);
   }
   ultimoHashTratado = hash;
   marcarNavAtual();
@@ -953,7 +967,7 @@ export function montarCabecalho(opcoes) {
   const emCamada = el.id === 'cabecalho-painel';
   const sino = op.semSino || emCamada ? '' : botaoSino();
   const acoes = (op.acoes || '') + sino;
-  el.innerHTML =
+  el.innerHTML = (emCamada ? '' : chipParteHTML()) +
     '<div class="cab-tela' + (op.compacto ? ' cab-compacto' : '') + '">' +
       (op.voltar ? '<button type="button" class="btn-icone cab-voltar" data-acao="ui:voltar" aria-label="Voltar">' + icone('voltar', 24) + '</button>' : '') +
       '<div class="cab-corpo">' +
@@ -1109,37 +1123,207 @@ function rodapeLateralHTML(usuario) {
     '</div>';
 }
 
-/** Monta #nav-inferior e #nav-lateral conforme o perfil (3.1 e 3.2); esconde ambos sem usuário. @param {object|null} usuario */
+/* ================================================================== */
+/* Partes do sistema (16/12/2026)                                      */
+/* ================================================================== */
+
+/** O id da parte atual ('agenda' antes da primeira rota). @returns {string} */
+export function parteAtual() {
+  return parteAtualId || partes.AGENDA.id;
+}
+
+/* A parte de uma rota para a pessoa: a da rota; nas telas comuns (Conta, Notificações...), a que já estava; nunca uma
+   que ela não vê (a guarda já recusou a rota, isto só protege a casca). */
+function parteParaRota(usuario, hash) {
+  /* Numa tela comum logo ao abrir o app (recarregar na Conta), vale a parte em que a pessoa estava da última vez. */
+  const id = partes.parteDaRota(hash) || parteAtualId || partes.parteLembrada(usuario) || partes.AGENDA.id;
+  return partes.podeVer(id, usuario) ? id : partes.AGENDA.id;
+}
+
+/* Chamada a cada rota, antes do render: trocou de parte, a casca é montada de novo com os itens da parte nova. */
+function entrarNaParteDa(hash) {
+  if (!navUsuario) return;
+  const id = parteParaRota(navUsuario, hash);
+  if (id === parteAtualId) return;
+  parteAtualId = id;
+  partes.lembrarParteAtual(navUsuario, id);
+  montarNav(navUsuario);
+}
+
+const temVariasPartes = (usuario) => partes.visiveis(usuario).length > 1;
+
+/* O item do menu da parte que corresponde ao hash: o de rota mais longa que é o hash ou um prefixo dele por "/"
+   (#/conferencia/abc marca Conferências; #/conferencia/nova marca Avisar nova). */
+function chaveMenuParte(id, hash) {
+  const parte = partes.porId(id);
+  const caminho = String(hash || '').split('?')[0];
+  let melhor = -1;
+  let tamanho = -1;
+  ((parte && parte.menu) || []).forEach((m, i) => {
+    const r = String(m.rota || '');
+    if ((caminho === r || caminho.startsWith(r + '/')) && r.length > tamanho) { melhor = i; tamanho = r.length; }
+  });
+  return melhor >= 0 ? 'parte:' + id + ':' + melhor : '';
+}
+
+function itemParteHTML(parte, item, i, opcoes = {}) {
+  const curto = !!opcoes.curto;
+  const rotulo = curto && item.curto ? item.curto : item.rotulo;
+  return '<button type="button" class="nav-item" data-acao="ui:nav" data-chave="' + esc('parte:' + parte.id + ':' + i) + '" data-rota="' + esc(item.rota) + '" aria-label="' + esc(item.rotulo) + '">' +
+    icone(item.icone, curto ? 22 : 20) + '<span class="nav-rotulo">' + esc(rotulo) + '</span></button>';
+}
+
+/* Uma linha da lista de partes (seletor do desktop e folha do celular): ícone, nome e resumo; a atual leva o check. */
+function opcaoParteHTML(parte, atual) {
+  const resumo = parte.resumo || String(parte.descricao || '').split(':')[0];
+  return '<button type="button" class="parte-opcao" data-acao="ui:parte" data-parte="' + esc(parte.id) + '"' + (atual ? ' aria-current="true"' : '') + '>' +
+      '<span class="parte-opcao-icone" aria-hidden="true">' + icone(parte.icone, 20) + '</span>' +
+      '<span class="parte-opcao-corpo"><span class="parte-opcao-nome">' + esc(parte.nome) + '</span>' +
+        '<span class="parte-opcao-resumo">' + esc(resumo) + '</span></span>' +
+      (atual ? '<span class="parte-opcao-marca">' + icone('check', 18) + '<span class="visualmente-oculto">, parte atual</span></span>' : '') +
+    '</button>';
+}
+
+function listaPartesHTML(usuario) {
+  const atual = parteAtual();
+  return partes.visiveis(usuario).map((p) => opcaoParteHTML(p, p.id === atual)).join('');
+}
+
+/* O seletor do topo da lateral: botão com a parte atual que abre a lista logo abaixo dele. */
+function seletorParteHTML(usuario) {
+  const parte = partes.porId(parteAtual()) || partes.AGENDA;
+  return '<div class="nav-parte">' +
+      '<button type="button" class="nav-parte-botao" data-acao="ui:partes" aria-haspopup="true" aria-expanded="false" aria-controls="nav-parte-lista" aria-label="Parte do sistema: ' + esc(parte.nome) + '. Trocar de parte">' +
+        '<span class="nav-parte-icone" aria-hidden="true">' + icone(parte.icone, 18) + '</span>' +
+        '<span class="nav-parte-nome">' + esc(parte.nome) + '</span>' + icone('baixo', 16, 'nav-parte-seta') +
+      '</button>' +
+      '<div class="nav-parte-lista" id="nav-parte-lista" role="group" aria-label="Partes do sistema" hidden>' + listaPartesHTML(usuario) + '</div>' +
+    '</div>';
+}
+
+/* O chip do cabeçalho no celular e no tablet (sem barra lateral): nome da parte com a seta. */
+function chipParteHTML() {
+  if (!navUsuario || ehDesktop() || !temVariasPartes(navUsuario)) return '';
+  const parte = partes.porId(parteAtual()) || partes.AGENDA;
+  return '<div class="cab-parte"><button type="button" class="cab-parte-chip" data-acao="ui:partes" aria-haspopup="dialog" aria-label="Parte do sistema: ' + esc(parte.nome) + '. Trocar de parte">' +
+    '<span>' + esc(parte.nome) + '</span>' + icone('baixo', 16) + '</button></div>';
+}
+
+function listaPartesDoMenu() {
+  return $('#nav-lateral .nav-parte-lista');
+}
+
+function fecharListaPartes(devolverFocoAoBotao) {
+  const lista = listaPartesDoMenu();
+  if (!lista || lista.hidden) return false;
+  lista.hidden = true;
+  const botao = $('#nav-lateral .nav-parte-botao');
+  if (botao) {
+    botao.setAttribute('aria-expanded', 'false');
+    if (devolverFocoAoBotao) botao.focus();
+  }
+  return true;
+}
+
+function alternarListaPartes() {
+  const lista = listaPartesDoMenu();
+  const botao = $('#nav-lateral .nav-parte-botao');
+  if (!lista || !botao) return;
+  if (!lista.hidden) { fecharListaPartes(false); return; }
+  lista.hidden = false;
+  botao.setAttribute('aria-expanded', 'true');
+  const atual = lista.querySelector('[aria-current="true"]') || lista.querySelector('.parte-opcao');
+  if (atual) atual.focus();
+}
+
+/** Abre a escolha de parte: a lista do topo da lateral no desktop, a folha "Partes do sistema" no celular. */
+export function abrirPartes() {
+  const u = navUsuario;
+  if (!u || !temVariasPartes(u)) return;
+  if (ehDesktop() && listaPartesDoMenu()) { alternarListaPartes(); return; }
+  abrirSheet({ titulo: 'Partes do sistema', classe: 'sheet-partes', corpo: '<div class="partes-lista">' + listaPartesHTML(u) + '</div>' });
+}
+
+/**
+ * Troca de parte: vai para a última rota usada nela pela pessoa, ou para a rota inicial dela. Escolher a parte em
+ * que já está só fecha a lista.
+ * @param {string} id
+ */
+export function irParaParte(id) {
+  const u = navUsuario;
+  fecharListaPartes(false);
+  if (sheetAtual) fecharSheet();
+  if (!u || !partes.podeVer(id, u) || id === parteAtual()) return;
+  irPara(partes.destino(id, u));
+}
+
+/* Setas e Esc dentro da lista do seletor (desktop). */
+function aoTeclarNaListaDePartes(ev) {
+  const lista = listaPartesDoMenu();
+  if (!lista || lista.hidden || !lista.contains(document.activeElement)) return false;
+  if (ev.key === 'Escape') { ev.preventDefault(); fecharListaPartes(true); return true; }
+  if (ev.key !== 'ArrowDown' && ev.key !== 'ArrowUp') return false;
+  ev.preventDefault();
+  const opcoes = Array.prototype.slice.call(lista.querySelectorAll('.parte-opcao'));
+  const i = opcoes.indexOf(document.activeElement);
+  const proximo = opcoes[(i + (ev.key === 'ArrowDown' ? 1 : -1) + opcoes.length) % opcoes.length];
+  if (proximo) proximo.focus();
+  return true;
+}
+
+/** Monta #nav-inferior e #nav-lateral conforme o perfil (3.1 e 3.2) e a parte atual; esconde ambos sem usuário. @param {object|null} usuario */
 export function montarNav(usuario) {
+  if ((navUsuario && navUsuario.id) !== (usuario && usuario.id)) parteAtualId = null;
   navUsuario = usuario || null;
   const inferior = $('#nav-inferior');
   const lateral = $('#nav-lateral');
   if (!usuario) {
+    parteAtualId = null;
     if (inferior) { inferior.innerHTML = ''; inferior.hidden = true; }
     if (lateral) { lateral.innerHTML = ''; lateral.hidden = true; }
     return;
   }
+  /* Primeira montagem para a pessoa (boot ou login): a parte sai da rota que está na tela. Depois quem troca a parte é
+     entrarNaParteDa, a cada rota; aqui ela só é mantida (redimensionar, badge, sessão restaurada). */
+  if (!parteAtualId || !partes.podeVer(parteAtualId, usuario)) {
+    const atual = estadoBase && camadaAberta ? estadoBase : estadoRota;
+    parteAtualId = parteParaRota(usuario, atual ? atual.hash : hashCorrente());
+    partes.lembrarParteAtual(usuario, parteAtualId);
+  }
+  const parte = parteAtualId === partes.AGENDA.id ? null : partes.porId(parteAtualId);
   const podeAgendar = !!dados.pode('criarServico', usuario);
   if (inferior) {
-    const itens = itensPrincipais(usuario).map((chave) => itemNavHTML(chave, { curto: true }));
-    /* O Agendar fica no meio de cinco: depois de Hoje, antes de Carros. Sem ele a barra tem quatro destinos iguais. */
-    /* Com seis itens (Visão geral na frente) ele entra na posição 2, para continuar no meio. */
-    if (podeAgendar) itens.splice(itens.length > 4 ? 2 : 1, 0, botaoAgendarNavHTML());
+    let itens;
+    if (parte) {
+      /* Outra parte: os itens dela (no máximo quatro) e Conta no fim; o Agendar é só da Agenda. */
+      itens = (parte.menu || []).slice(0, 4).map((m, i) => itemParteHTML(parte, m, i, { curto: true })).concat(itemNavHTML('conta', { curto: true }));
+    } else {
+      itens = itensPrincipais(usuario).map((chave) => itemNavHTML(chave, { curto: true }));
+      /* O Agendar fica no meio de cinco: depois de Hoje, antes de Carros. Sem ele a barra tem quatro destinos iguais. */
+      /* Com seis itens (Visão geral na frente) ele entra na posição 2, para continuar no meio. */
+      if (podeAgendar) itens.splice(itens.length > 4 ? 2 : 1, 0, botaoAgendarNavHTML());
+    }
     inferior.innerHTML = itens.join('');
     inferior.setAttribute('data-itens', String(itens.length));
+    inferior.setAttribute('data-parte', parteAtualId);
     inferior.hidden = false;
   }
   if (lateral) {
-    lateral.innerHTML =
-      '<div class="nav-topo">' + logoMarca(48, 'logo-pequeno') + '</div>' +
-      (podeAgendar
-        ? '<div class="nav-novo"><button type="button" class="btn btn-primario" data-acao="ui:agendar" title="Agendar serviço (N)">' +
-          icone('mais', 20) + '<span class="nav-rotulo">' + esc(ROTULO_AGENDAR) + '</span></button></div>'
-        : '') +
-      '<div class="nav-grupo">' + itensLaterais(usuario).map((chave) => itemNavHTML(chave)).join('') + '</div>' +
-      '<div class="nav-separador" role="separator"></div>' +
-      '<div class="nav-grupo">' + itensSecundarios(usuario).map((chave) => itemNavHTML(chave)).join('') + '</div>' +
-      rodapeLateralHTML(usuario);
+    const topo = '<div class="nav-topo">' + logoMarca(48, 'logo-pequeno') + '</div>' + (temVariasPartes(usuario) ? seletorParteHTML(usuario) : '');
+    lateral.innerHTML = parte
+      ? topo +
+        '<div class="nav-grupo">' + (parte.menu || []).map((m, i) => itemParteHTML(parte, m, i)).join('') + '</div>' +
+        rodapeLateralHTML(usuario)
+      : topo +
+        (podeAgendar
+          ? '<div class="nav-novo"><button type="button" class="btn btn-primario" data-acao="ui:agendar" title="Agendar serviço (N)">' +
+            icone('mais', 20) + '<span class="nav-rotulo">' + esc(ROTULO_AGENDAR) + '</span></button></div>'
+          : '') +
+        '<div class="nav-grupo">' + itensLaterais(usuario).map((chave) => itemNavHTML(chave)).join('') + '</div>' +
+        '<div class="nav-separador" role="separator"></div>' +
+        '<div class="nav-grupo">' + itensSecundarios(usuario).map((chave) => itemNavHTML(chave)).join('') + '</div>' +
+        rodapeLateralHTML(usuario);
+    lateral.setAttribute('data-parte', parteAtualId);
     lateral.hidden = false;
   }
   /* O atalho N (Agendar) vale em qualquer tela para quem pode criar, inclusive o perfil campo (DIRECAO-2 8.2). */
@@ -1296,7 +1480,7 @@ export function chipSetor(setorId) {
 /** Inicial no círculo com a cor do carro mais apelido. @param {object|null} veiculo @param {{pequeno?:boolean}} [opcoes] @returns {string} '' sem veículo */
 export function chipCarro(veiculo, opcoes = {}) {
   if (!veiculo) return '';
-  const indice = Number(veiculo.indiceCor) >= 1 && Number(veiculo.indiceCor) <= 5 ? Number(veiculo.indiceCor) : 1;
+  const indice = Number(veiculo.indiceCor) >= 1 && Number(veiculo.indiceCor) <= util.CORES_CARRO ? Number(veiculo.indiceCor) : 1;
   return '<span class="chip chip-carro carro-' + indice + (opcoes.pequeno ? ' chip-pq' : '') + '" title="' + esc(veiculo.nome || veiculo.apelido || '') + '">' +
     '<span class="inicial">' + esc(String(veiculo.inicial || (veiculo.apelido || '?')[0]).toUpperCase()) + '</span>' +
     '<span>' + esc(veiculo.apelido || veiculo.nome || '') + '</span></span>';
@@ -1483,7 +1667,9 @@ export const atalhos = {
 };
 
 function aoTeclar(ev) {
+  if (aoTeclarNaListaDePartes(ev)) return;
   if (ev.key === 'Escape') {
+    if (fecharListaPartes(true)) { ev.preventDefault(); return; }
     if (modalAtual) { ev.preventDefault(); fecharModal(); return; }
     if (sheetAtual) { ev.preventDefault(); fecharSheet(); return; }
     if (camadaAberta) { ev.preventDefault(); voltar(); return; }
@@ -1716,6 +1902,12 @@ function acaoGlobal(acao, el, ev) {
     case 'ui:agendar':
       irPara(rotaRegistrar() + montarQuery(contextoDeAgendar()));
       break;
+    case 'ui:partes':
+      abrirPartes();
+      break;
+    case 'ui:parte':
+      irParaParte(el.getAttribute('data-parte'));
+      break;
     case 'ui:novo-servico':
       irPara('#/servico/novo');
       break;
@@ -1740,6 +1932,8 @@ function ligarGlobais() {
   ligarGlobais.feito = true;
   document.addEventListener('click', (ev) => {
     const origem = ev.target instanceof Element ? ev.target : null;
+    /* Clique fora do seletor de parte fecha a lista dele. */
+    if (!origem || !origem.closest('.nav-parte')) fecharListaPartes(false);
     const el = origem ? origem.closest('[data-acao^="ui:"]') : null;
     if (!el || el.hasAttribute('disabled')) return;
     acaoGlobal(el.getAttribute('data-acao'), el, ev);

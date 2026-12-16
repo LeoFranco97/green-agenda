@@ -57,6 +57,9 @@ let iniciando = null;
 let assinaturas = [];
 let aoMudarSessaoCb = null;
 let pararEstadoAuth = null;
+/* Escutas das partes do sistema (Pousada, Conferência), separadas das da Agenda: escutar() reinicia as da Agenda sem
+   derrubar estas, e sair() e encerrar() param as duas. */
+let assinaturasPartes = [];
 
 /* ------------------------------------------------------------------ */
 /* Estado                                                              */
@@ -269,6 +272,7 @@ export async function entrar(email, senha, lembrar) {
 /** Sai do Firebase Auth e para as escutas. Nunca lança. @returns {Promise<void>} */
 export async function sair() {
   pararEscuta();
+  pararEscutasDasPartes();
   contaAtual = null;
   if (!sdk || !auth) return;
   try { await sdk.authMod.signOut(auth); } catch (e) { console.warn('Nuvem: falha ao sair', e); }
@@ -487,6 +491,82 @@ export async function esperarGravacoes() {
 }
 
 /* ------------------------------------------------------------------ */
+/* Partes do sistema: Pousada e Conferência                             */
+/* ------------------------------------------------------------------ */
+
+/* As partes não passam pela fila de sincronização nem pela base local da Agenda: a Pousada só lê (pousada/leitura) e
+   a Conferência lê as listagens (conferencias, conferenciasArquivo) e grava as marcações da loja direto no Firestore
+   (conferenciasLoja), que guarda a gravação no cache offline e sobe sozinho quando a rede volta. Quem decide o que
+   cada pessoa lê e grava é firestore.rules. src/partes-nuvem.js é a porta das partes para cá (e o ponto em que os
+   testes trocam o Firestore por um falso). Formato e regras: docs/NUVEM.md, seção "As partes na nuvem". */
+
+/** Quem está logado, para carimbar as gravações das partes. @returns {{uid:string|null, usuarioId:string|null}} */
+export function identidade() {
+  return { uid: uidAtual(), usuarioId: contaAtual ? contaAtual.usuarioId || null : null };
+}
+
+/** Lê uma coleção inteira (servidor primeiro, cache sem rede). @param {string} colecao @returns {Promise<object[]>} */
+export async function lerColecao(colecao) {
+  const { fsMod } = await pronto();
+  const snap = await fsMod.getDocs(fsMod.collection(db, colecao));
+  return snap.docs.map(docDe).filter(Boolean);
+}
+
+/**
+ * Escuta uma coleção inteira em tempo real. A cada mudança entrega TODOS os documentos (as coleções das partes são
+ * pequenas), com `pendente` quando há gravação deste aparelho ainda não confirmada.
+ * @param {string} colecao @param {(docs:object[], info:{doCache:boolean, pendente:boolean})=>void} aoMudar
+ * @param {(erro:any)=>void} [aoErro] @returns {Promise<Function>} função que para a escuta
+ */
+export async function escutarColecao(colecao, aoMudar, aoErro) {
+  const { fsMod } = await pronto();
+  let parar = null;
+  parar = fsMod.onSnapshot(fsMod.collection(db, colecao), { includeMetadataChanges: false }, (snap) => {
+    try {
+      aoMudar(snap.docs.map(docDe).filter(Boolean), { doCache: !!(snap.metadata && snap.metadata.fromCache), pendente: !!(snap.metadata && snap.metadata.hasPendingWrites) });
+    } catch (e) { console.error('Nuvem: falha ao aplicar ' + colecao, e); }
+  }, (erro) => {
+    console.warn('Nuvem: escuta de ' + colecao + ' falhou', erro);
+    if (aoErro) { try { aoErro(erro); } catch (e) { /* ignora */ } }
+  });
+  assinaturasPartes.push(parar);
+  return () => {
+    assinaturasPartes = assinaturasPartes.filter((p) => p !== parar);
+    try { parar(); } catch (e) { /* ignora */ }
+  };
+}
+
+/** Fecha as escutas das partes. */
+export function pararEscutasDasPartes() {
+  for (const parar of assinaturasPartes) { try { parar(); } catch (e) { /* ignora */ } }
+  assinaturasPartes = [];
+}
+
+/**
+ * Grava várias operações num lote só (até 400). Cada operação é { colecao, id, dados } (documento inteiro, sem merge)
+ * ou { colecao, id, apagar: true }. `carimbo` (nome de campo) recebe a hora do servidor, que as regras conferem com
+ * request.time: é o "quando" que ninguém falsifica. Rejeita com code 'tempo-esgotado' depois de TEMPO_GRAVACAO_MS; o
+ * Firestore termina sozinho quando a rede voltar.
+ * @param {{colecao:string, id:string, dados?:object, apagar?:boolean, carimbo?:string}[]} ops @returns {Promise<number>} quantas
+ */
+export async function gravarLote(ops) {
+  const { fsMod } = await pronto();
+  const lista = (ops || []).filter((o) => o && o.colecao && o.id);
+  if (!lista.length) return 0;
+  if (lista.length > TAMANHO_LOTE) throw new Error('Lote grande demais para as partes: ' + lista.length);
+  const lote = fsMod.writeBatch(db);
+  for (const o of lista) {
+    const ref = fsMod.doc(db, o.colecao, String(o.id));
+    if (o.apagar) { lote.delete(ref); continue; }
+    const dados = limpar(o.dados || {});
+    if (o.carimbo) dados[o.carimbo] = fsMod.serverTimestamp();
+    lote.set(ref, dados);
+  }
+  await comTempo(lote.commit(), TEMPO_GRAVACAO_MS);
+  return lista.length;
+}
+
+/* ------------------------------------------------------------------ */
 /* Push: tokens do aparelho                                            */
 /* ------------------------------------------------------------------ */
 
@@ -588,6 +668,7 @@ export async function aoReceberPushWeb(cb) {
 /** Fecha escutas, sessão de Auth e Firestore (testes e troca de projeto). Nunca lança. */
 export async function encerrar() {
   pararEscuta();
+  pararEscutasDasPartes();
   if (typeof pararEstadoAuth === 'function') { try { pararEstadoAuth(); } catch (e) { /* ignora */ } }
   pararEstadoAuth = null;
   if (sdk && db) { try { await sdk.fsMod.terminate(db); } catch (e) { /* ignora */ } }

@@ -56,7 +56,11 @@
    semana com 18, e a semana passada concluída. Esquema 6 direto: `quando`,
    `paradas`, `carona`, `cientes`, `depoisDeId` e `ordemRota` em cada
    agendamento, `apelidos` em cada veículo. rodadaDezembro() entrega a
-   mesma frota e as mesmas pessoas para a migração 5 para 6. */
+   mesma frota e as mesmas pessoas para a migração 5 para 6.
+   Rodada 8 (placas, 16/12/2026): o dono informou a frota com placa. A 02 e a
+   06 ganharam o modelo no nome (Jumpy 02, Expert 06) e entraram a Master
+   (ve6) e a Jumpy 01 (ve7), com as cores 6 e 7. frotaComPlacas() entrega a
+   frota para a migração 6 para 7. */
 
 import * as util from './util.js';
 import { mensagemDoServico, textoDaData } from './whatsapp.js';
@@ -245,17 +249,28 @@ const EQUIPES = [
   { id: 'e4', nome: 'Equipe Decoração', apelido: 'Decoração', membros: ['u_eber', 'u_herti'], setores: ['dec'], veiculoPadraoId: null, liderId: 'u_eber' }
 ];
 
-/* A frota real do grupo AGENDA GREEN em dezembro de 2026 (GRUPO-DEZ-2026 1.4): bongô, ônix, strada e os dois carros
-   chamados por número, 02 e 06. Os ids ve1 a ve4 são os mesmos da frota fictícia anterior (para nenhum registro ficar
-   sem carro em quem migra) e a 06 é o ve5. Placa vazia em todos, de propósito: placa não se inventa; o dono informa
-   quando quiser. Tipo e capacidade são suposição. `apelidos` são as formas que o grupo escreve e o leitor casa. */
+/* A frota real do grupo AGENDA GREEN em dezembro de 2026 (GRUPO-DEZ-2026 1.4), com as placas que o dono informou em
+   16/12/2026: bongô, ônix, strada, master e os três furgões chamados por número, 01 e 02 (Citroën Jumpy) e 06
+   (Peugeot Expert). Os ids ve1 a ve4 são os mesmos da frota fictícia anterior (para nenhum registro ficar sem carro em
+   quem migra), a 06 é o ve5, a Master o ve6 e a 01 o ve7. Placa como o dono escreveu, sem hífen. Tipo e capacidade
+   são suposição. `apelidos` são as formas que o grupo escreve e o leitor casa; "jumpy" sozinho não entra, porque são
+   duas. */
 const VEICULOS = [
-  { id: 've1', nome: 'Bongô', apelido: 'Bongô', inicial: 'B', placa: '', tipo: 'Caminhão leve', capacidade: 'Móveis, trilhos, cortinas e entregas grandes', equipePadraoId: 'e1', indiceCor: 1, apelidos: ['bongo', 'bongô', 'o bongô'] },
-  { id: 've2', nome: 'Carro 02', apelido: '02', inicial: '2', placa: '', tipo: 'Carro', capacidade: '', equipePadraoId: null, indiceCor: 2, apelidos: ['02', 'a 02', 'carro 02', 'carro 2'] },
-  { id: 've3', nome: 'Ônix', apelido: 'Ônix', inicial: 'O', placa: '', tipo: 'Carro de passeio', capacidade: 'Pessoas, amostras e peças pequenas', equipePadraoId: null, indiceCor: 3, apelidos: ['onix', 'ônix', 'o ônix'] },
-  { id: 've4', nome: 'Strada', apelido: 'Strada', inicial: 'S', placa: '', tipo: 'Picape', capacidade: 'Arranjos, caixas, ferramentas e material de decoração', equipePadraoId: null, indiceCor: 4, apelidos: ['strada', 'a strada'] },
-  { id: 've5', nome: 'Carro 06', apelido: '06', inicial: '6', placa: '', tipo: 'Carro', capacidade: '', equipePadraoId: null, indiceCor: 5, apelidos: ['06', 'a 06', 'carro 06', 'carro 6'] }
+  { id: 've1', nome: 'Bongô', apelido: 'Bongô', inicial: 'B', placa: 'TPM0I31', tipo: 'Caminhão leve', capacidade: 'Móveis, trilhos, cortinas e entregas grandes', equipePadraoId: 'e1', indiceCor: 1, apelidos: ['bongo', 'bongô', 'o bongô'] },
+  { id: 've2', nome: 'Jumpy 02', apelido: '02', inicial: '2', placa: 'RLJ3E71', tipo: 'Furgão', capacidade: '', equipePadraoId: null, indiceCor: 2, apelidos: ['02', 'a 02', 'carro 02', 'carro 2', 'jumpy 02'] },
+  { id: 've3', nome: 'Ônix', apelido: 'Ônix', inicial: 'O', placa: 'RX05G75', tipo: 'Carro de passeio', capacidade: 'Pessoas, amostras e peças pequenas', equipePadraoId: null, indiceCor: 3, apelidos: ['onix', 'ônix', 'o ônix'] },
+  { id: 've4', nome: 'Strada', apelido: 'Strada', inicial: 'S', placa: 'SXW6C86', tipo: 'Picape', capacidade: 'Arranjos, caixas, ferramentas e material de decoração', equipePadraoId: null, indiceCor: 4, apelidos: ['strada', 'a strada'] },
+  { id: 've5', nome: 'Expert 06', apelido: '06', inicial: '6', placa: 'RYG2D43', tipo: 'Furgão', capacidade: '', equipePadraoId: null, indiceCor: 5, apelidos: ['06', 'a 06', 'carro 06', 'carro 6', 'expert', 'a expert', 'expert 06'] },
+  { id: 've6', nome: 'Master', apelido: 'Master', inicial: 'M', placa: 'RYJ9182', tipo: 'Van', capacidade: '', equipePadraoId: null, indiceCor: 6, apelidos: ['master', 'a master'] },
+  { id: 've7', nome: 'Jumpy 01', apelido: '01', inicial: '1', placa: 'BEB4161', tipo: 'Furgão', capacidade: '', equipePadraoId: null, indiceCor: 7, apelidos: ['01', 'a 01', 'carro 01', 'carro 1', 'jumpy 01'] }
 ];
+
+/* Nome e tipo que a 02 e a 06 tinham antes das placas (frota de dezembro sem placa). A migração 6 para 7
+   (dados.MIGRACOES) só troca o nome e o tipo do carro que ainda tem exatamente estes. */
+const FROTA_SEM_PLACA = {
+  ve2: { nome: 'Carro 02', tipo: 'Carro' },
+  ve5: { nome: 'Carro 06', tipo: 'Carro' }
+};
 
 /* Os três carros fictícios dos seeds anteriores, pelo id: a migração 5 para 6 (dados.MIGRACOES) só renomeia o carro
    que ainda tem exatamente este nome e este apelido, e só apaga a placa quando ela é esta, a fictícia. */
@@ -378,6 +393,17 @@ export function rodadaDezembro(hoje, criadoEm) {
     pessoas: usuariosDoSeed(hoje, criadoEm).filter((u) => PESSOAS_DEZEMBRO.includes(u.id)),
     apelidos
   };
+}
+
+/**
+ * A frota com placas (16/12/2026), para a migração 6 para 7 (dados.MIGRACOES) aplicar em quem já tinha dados: os sete
+ * documentos de veículo e o nome e tipo que a 02 e a 06 tinham antes.
+ * @param {number} criadoEm @returns {{veiculos:object[], semPlaca:Object<string,{nome:string, tipo:string}>}}
+ */
+export function frotaComPlacas(criadoEm) {
+  const semPlaca = {};
+  for (const id of Object.keys(FROTA_SEM_PLACA)) semPlaca[id] = Object.assign({}, FROTA_SEM_PLACA[id]);
+  return { veiculos: VEICULOS.map((v) => docVeiculo(v, criadoEm)), semPlaca };
 }
 
 /**

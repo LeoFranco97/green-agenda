@@ -407,13 +407,68 @@ function ligarChecklist(raiz, id, aoMudar) {
 /* Detalhe do serviço (8.4)                                            */
 /* ================================================================== */
 
-function chipsDetalhe(a) {
+function chipsDetalhe(a, u) {
   const partes = [chipAtraso(a)];
+  /* Serviço fechado (16/12/2026): o "Corrigir" fica ao lado do selo de status para quem pode corrigir. */
+  if (u && regras.statusFinal(a.status) && regras.acoesDisponiveis(a, u).corrigir) partes.push(botaoCorrigirHTML(a));
   if (regras.atrasoDe(a) && a.atrasoAvisado) partes.push('<span class="chip cor-alerta">' + icone('relogio', 16) + '<span>Atraso avisado ' + util.fmtDuracao(a.atrasoAvisado.minutos) + '</span></span>');
   if (dados.pendenteSync('agendamentos', a.id)) partes.push('<span class="chip"><span class="ponto-sync" aria-hidden="true"></span><span>Pendente de envio</span></span>');
   /* O carro saiu daqui: ele é a linha Veículo da ficha, com a posição na rota. Serviço sem setor não ganha chip vazio. */
   if (a.setorId) partes.push(ui.chipSetor(a.setorId));
   return '<div class="detalhe-chips">' + partes.filter(Boolean).join('') + '</div>';
+}
+
+/** O botão "Corrigir" ao lado do selo de status do serviço fechado (16/12/2026). */
+function botaoCorrigirHTML(a) {
+  return '<button type="button" class="btn btn-secundario btn-pq detalhe-corrigir" data-acao="corrigir" data-id="' + esc(a.id) + '">' +
+    icone('editar', 16) + '<span>Corrigir</span></button>';
+}
+
+/**
+ * Quem fechou e quando, numa frase: "Concluído por Ryan às 11:42", "Não realizado por Herti hoje às 09:10",
+ * "Concluído às 16:30" (sem saber quem). A hora vem com o dia quando o fechamento não foi no dia do serviço (o Fechar
+ * o dia do dia seguinte). '' quando o serviço não está fechado ou não há registro nenhum.
+ * @param {object} a @param {Map} [indice] regras.indiceDeFechamentos(), para listas @returns {string}
+ */
+export function textoFechamento(a, indice) {
+  if (!a || !regras.statusFinal(a.status)) return '';
+  const f = regras.fechamentoDe(a, indice);
+  const quem = f.por ? nomeCurto(f.por) : '';
+  let quando = '';
+  if (f.quando) {
+    const dia = util.isoDe(new Date(f.quando));
+    const hora = util.fmtHora(f.quando);
+    quando = dia === a.data ? 'às ' + hora : util.rotuloDia(dia).toLowerCase() + ' às ' + hora;
+  }
+  if (!quem && !quando) return '';
+  return dados.rotuloSimples(a.status) + (quem ? ' por ' + quem : '') + (quando ? ' ' + quando : '');
+}
+
+/**
+ * O aviso de quem acabou de concluir ou marcar não realizado por uma folha (16/12/2026): com "Desfazer" quando a pessoa
+ * pode corrigir o serviço, e o serviço continua achável no Hoje e no Histórico. `foto` é regras.fotoDoFechamento de
+ * antes do fechamento. É um toastDesfazer, uma janela por vez: abrir outro desfazer confirma este, e o aviso à gestão
+ * (`notificar`) só sai quando a janela fecha sem desfazer. `esperado` é o status que a ação gravou; se o serviço mudou
+ * depois, o desfazer recusa (regras.desfazerFechamento).
+ * @param {string} mensagem @param {string} id @param {object} foto @param {object} u
+ * @param {{esperado?:string, notificar?:()=>void, depoisDeDesfazer?:()=>void}} [opcoes] `depoisDeDesfazer`: por
+ *   exemplo, fechar a folha que ainda mostra "Registrado como não realizado"
+ */
+function avisarFechamento(mensagem, id, foto, u, opcoes = {}) {
+  const a = servico(id);
+  const notificar = typeof opcoes.notificar === 'function' ? opcoes.notificar : () => {};
+  if (!a || !foto || !regras.acoesDisponiveis(a, u).corrigir) { ui.toast(mensagem); notificar(); return; }
+  ui.toastDesfazer(mensagem, {
+    ms: 8000,
+    aoDesfazer: () => {
+      const r = regras.desfazerFechamento(id, foto, u, { deQuemFechou: true, esperado: opcoes.esperado || a.status });
+      /* Não desfez (o serviço mudou depois): o fechamento continua valendo, então o aviso sai como sairia. */
+      if (!r.ok) { ui.toast(r.erro || 'Não consegui desfazer', 'erro'); notificar(); return; }
+      if (typeof opcoes.depoisDeDesfazer === 'function') opcoes.depoisDeDesfazer();
+      ui.toast('Desfeito: voltou para ' + dados.rotuloSimples(r.agendamento.status).toLowerCase(), 'info');
+    },
+    aoConfirmar: notificar
+  });
 }
 
 /** Texto de um conflito: "Fiorino ocupada: Entrega, Tatiane Moraes, 08:30 às 10:00", "Domingo: loja fechada", "Ryan de folga". */
@@ -600,7 +655,7 @@ function fichaHTML(a, u, podeEditar) {
     ? '<button type="button" class="btn btn-secundario btn-pq" data-acao="editar" data-id="' + esc(a.id) + '">' + icone('editar', 16) + '<span>Editar</span></button>'
     : '';
   const linhas = [
-    linhaFichaHTML(ponte.ROTULOS.data, dataFichaHTML(a, podeEditar)),
+    linhaFichaHTML(ponte.ROTULOS.data, dataFichaHTML(a, podeEditar && regras.statusAtivo(a.status))),
     linhaFichaHTML(ponte.ROTULOS.cliente, clienteFichaHTML(a)),
     linhaFichaHTML(ponte.ROTULOS.tipo, fichaForte(nomeTipo(a))),
     linhaFichaHTML(ponte.ROTULOS.local, localFichaHTML(a)),
@@ -688,7 +743,8 @@ export function abrirTrocarData(id) {
   const a = servico(id);
   const u = usuarioAtual();
   if (!a || !u) return;
-  if (!podeEditarServico(a, u)) { ui.toast(regras.statusAtivo(a.status) ? 'Só quem agendou ou a gestão troca a data' : 'Serviço encerrado não muda de data', 'erro'); return; }
+  if (!regras.statusAtivo(a.status)) { ui.toast('Serviço fechado não muda de data por aqui. Use Editar', 'erro'); return; }
+  if (!podeEditarServico(a, u)) { ui.toast('Só quem agendou ou a gestão troca a data', 'erro'); return; }
   const c = { id: a.id, tipoId: a.tipoId || null, setorId: a.setorId || null, data: a.data, periodo: 'dia' };
   const estado = { mes: util.inicioMes(a.data >= util.hojeISO() ? a.data : util.hojeISO()), horaProvisoria: '', mostrarAssimMesmo: false, duracaoMin: 0 };
   const hoje = util.hojeISO();
@@ -809,7 +865,7 @@ function historicoClienteHTML(a) {
 
 const TOM_AUDITORIA = {
   servico_cancelado: 'erro', servico_nao_realizado: 'erro', servico_concluido: 'ok', liberacao_concedida: 'ok',
-  conflito_justificado: 'alerta', liberacao_pedida: 'alerta', atraso_avisado: 'alerta', servico_reagendado: 'alerta', status_desfeito: 'alerta'
+  conflito_justificado: 'alerta', liberacao_pedida: 'alerta', atraso_avisado: 'alerta', servico_reagendado: 'alerta', status_desfeito: 'alerta', servico_corrigido: 'alerta'
 };
 
 function historicoHTML(a) {
@@ -827,10 +883,16 @@ function historicoHTML(a) {
 }
 
 function rodapeDetalheHTML(a, u, passo, acoes) {
-  const temMenu = podeEditarServico(a, u) || ['editar', 'reagendar', 'cancelar', 'naoRealizado', 'duplicar', 'avisarAtraso', 'reabrir', 'trocarCarro', 'liberar'].some((k) => acoes[k]);
+  const temMenu = podeEditarServico(a, u) || ['corrigir', 'editar', 'reagendar', 'cancelar', 'naoRealizado', 'duplicar', 'avisarAtraso', 'reabrir', 'trocarCarro', 'liberar'].some((k) => acoes[k]);
   const menu = temMenu ? '<button type="button" class="btn-icone" data-acao="menu" data-id="' + esc(a.id) + '" aria-label="Mais ações">' + icone('pontos', 22) + '</button>' : '';
   let principal;
-  if (passo) {
+  if (acoes.corrigir) {
+    /* O status do rodapé de um serviço fechado abre a mesma folha do "Corrigir" (16/12/2026). */
+    const simples = dados.STATUS_SIMPLES[dados.statusSimples(a.status)];
+    principal = '<button type="button" class="btn btn-secundario btn-grande rodape-corrigir" data-acao="corrigir" data-id="' + esc(a.id) + '" aria-label="' + esc(simples.rotulo + '. Corrigir status') + '">' +
+      '<span class="rodape-corrigir-status ' + esc(simples.classe) + '"><span class="feed-ponto" aria-hidden="true"></span>' + esc(simples.rotulo) + '</span>' +
+      '<span class="rodape-corrigir-acao">Corrigir</span></button>';
+  } else if (passo) {
     principal = '<button type="button" class="btn btn-primario btn-grande" data-acao="passo" data-id="' + esc(a.id) + '" data-valor="' + esc(passo.para) + '">' + esc(passo.rotulo) + '</button>';
   } else if (ehCampo(u) && (a.status === 'aguardando_conf' || a.status === 'reagendado')) {
     principal = '<div class="rodape-status">' + icone('relogio', 18) + '<span>Aguardando confirmação da loja</span></div>';
@@ -867,7 +929,7 @@ export function telaDetalhe(ctx) {
     acoes: '<button type="button" class="btn-icone" data-acao="menu" data-id="' + esc(a.id) + '" aria-label="Mais ações">' + icone('pontos', 22) + '</button>'
   });
   if (cab) ui.delegar(cab, '[data-acao="menu"]', 'click', () => abrirMenuAcoes(a.id));
-  const html = '<div class="detalhe">' + chipsDetalhe(a) + faixaCienteHTML(a, u) + faixaDetalhe(a, u, acoes) + fecharServicoHTML(a, u) + fichaHTML(a, u, podeEditar) + contatoClienteHTML(a) +
+  const html = '<div class="detalhe">' + chipsDetalhe(a, u) + faixaCienteHTML(a, u) + faixaDetalhe(a, u, acoes) + fecharServicoHTML(a, u) + fichaHTML(a, u, podeEditar) + contatoClienteHTML(a) +
     '<section class="secao"><div class="secao-titulo">Checklist</div>' + checklistHTML(a, { editavel: acoes.checklist }) + '</section>' +
     notaInternaHTML(a, u) + historicoClienteHTML(a) +
     motivosHTML(a) + (verHistorico(a, u) ? historicoHTML(a) : '') + '</div>' + rodapeDetalheHTML(a, u, passo, acoes);
@@ -981,7 +1043,8 @@ function abrirMenuAcoes(id) {
   const itens = [];
   const podeEditar = podeEditarServico(a, u);
   if (podeEditar) itens.push(itemMenu('editar', id, 'editar', 'Editar'));
-  if (podeEditar) itens.push(itemMenu('trocarData', id, 'calendario', 'Trocar a data'));
+  /* Serviço fechado não muda de dia por aqui (o atalho só aceita hoje ou adiante): corrige pelo Editar. */
+  if (podeEditar && regras.statusAtivo(a.status)) itens.push(itemMenu('trocarData', id, 'calendario', 'Trocar a data'));
   if (acoes.reagendar) itens.push(itemMenu('reagendar', id, 'sincronizar', 'Reagendar'));
   if (acoes.reagendar) itens.push(itemMenu('sugestoes', id, 'relogio', 'Sugerir horários ao cliente'));
   if (acoes.trocarCarro) itens.push(itemMenu('trocarCarro', id, 'caminhao', 'Trocar carro'));
@@ -992,7 +1055,8 @@ function abrirMenuAcoes(id) {
   if (acoes.editar || regras.podeTransitar(a, 'em_andamento', u).ok) itens.push(itemMenu('colar-grupo', id, 'nota', 'Colar status do grupo'));
   itens.push(itemMenu('mensagens', id, 'whatsapp', 'Mensagem ao cliente'));
   itens.push(itemMenu('compartilhar', id, 'compartilhar', 'Compartilhar'));
-  if (acoes.reabrir) itens.push(itemMenu('reabrir', id, 'historico', 'Reabrir'));
+  if (acoes.corrigir) itens.push(itemMenu('corrigir', id, 'historico', 'Corrigir status'));
+  else if (acoes.reabrir) itens.push(itemMenu('reabrir', id, 'historico', 'Reabrir'));
   if (acoes.cancelar) itens.push(itemMenu('cancelar', id, 'ban', 'Cancelar', true));
   if (acoes.naoRealizado) itens.push(itemMenu('naoRealizado', id, 'alerta', 'Não realizado', true));
   const { el, fechar } = ui.abrirSheet({ titulo: tituloServico(a), corpo: '<div class="lista sheet-lista-acoes menu-acoes">' + itens.join('') + '</div>' });
@@ -1081,6 +1145,7 @@ export function executarAcao(acao, id, opcoes = {}) {
     case 'whatsapp': whatsapp(id); return true;
     case 'copiar-endereco': case 'copiarEndereco': copiarEndereco(id); return true;
     case 'reabrir': reabrir(id); return true;
+    case 'corrigir': abrirCorrigir(id); return true;
     case 'liberar': pedirJustificativaLiberacao(id); return true;
     case 'menu': abrirMenuAcoes(id); return true;
     default: return false;
@@ -1363,7 +1428,8 @@ function gravarEdicao(original, c, u, tipo, opcoes) {
     registrarConflito(depois, opcoes.modo, opcoes, u);
     const mudouHorario = CAMPOS_HORARIO.some((k) => k in mudancas);
     const mudouRecursos = CAMPOS_RECURSOS.some((k) => k in mudancas);
-    if (mudouHorario || mudouRecursos) {
+    /* Corrigir o registro de um serviço que já terminou não chama a equipe: para ela não há nada novo a fazer. */
+    if ((mudouHorario || mudouRecursos) && regras.statusAtivo(original.status)) {
       const para = pessoasDe(original).concat(pessoasDe(depois), gestores());
       avisar('agenda', mudouHorario ? 'Horário alterado' : 'Equipe ou carro alterado', descricaoNotif(depois), para, depois);
     }
@@ -1440,7 +1506,13 @@ export function salvarServico(candidato, opcoes = {}) {
   if (original) {
     if (!podeEditarServico(original, u)) erro('capacidade', regras.statusAtivo(original.status) ? 'Você não pode editar este serviço' : 'Serviço encerrado não pode ser editado');
     /* Quem agendou corrige o próprio agendamento inteiro, equipe e carro inclusive, como quem apagava e postava de novo. */
-    if (CAMPOS_RECURSOS.concat('carona').some((k) => difere(original[k], c[k])) && !dados.pode('alocarRecursos', u) && !ehAutorDoRegistro(original, u)) {
+    const corrigeFechado = regras.statusFinal(original.status) && regras.podeCorrigirFechado(original, u).dados;
+    /* Serviço fechado corrige o dia para trás (marcado no dia errado), nunca para frente: concluído no futuro não
+       existe, e refazer o trabalho é Duplicar. */
+    if (regras.statusFinal(original.status) && c.data !== original.data && c.data > util.hojeISO()) {
+      erro('data', 'Serviço fechado não vai para uma data futura. Para refazer, use Duplicar');
+    }
+    if (CAMPOS_RECURSOS.concat('carona').some((k) => difere(original[k], c[k])) && !dados.pode('alocarRecursos', u) && !ehAutorDoRegistro(original, u) && !corrigeFechado) {
       erro('capacidade', 'Você não pode alterar pessoas, equipe ou carro');
     }
   }
@@ -1568,8 +1640,8 @@ export function mudarStatus(id, para, opcoes = {}) {
     const extra = para === 'cancelado' && temTelefoneCliente(depois) ? { rotulo: 'Avisar cliente', aoClicar: () => abrirMensagens(id, 'cancelamento') } : null;
     ui.toastDesfazer(mensagem, { ms: para === 'cancelado' ? 8000 : 5000, aoDesfazer: () => desfazerStatus(id, antes), aoConfirmar: notificarAgora, extra });
   } else {
-    ui.toast(mensagem);
-    notificarAgora();
+    if (['concluido', 'nao_realizado'].includes(para)) avisarFechamento(mensagem, id, Object.assign(regras.fotoDoFechamento(a), { status: antes }), u, { esperado: para, notificar: notificarAgora });
+    else { ui.toast(mensagem); notificarAgora(); }
   }
   return { ok: true };
 }
@@ -1581,6 +1653,7 @@ export function desfazerStatus(id, statusAnterior) {
   const mudancas = { status: statusAnterior };
   if (a.status === 'cancelado') mudancas.motivoCancelamento = null;
   if (a.status === 'nao_realizado') mudancas.motivoNaoRealizado = null;
+  if (a.status === 'concluido') mudancas.concluidoEm = null;
   repo.transacao(() => {
     const novo = repo.atualizar('agendamentos', id, mudancas);
     auditarServico(novo, 'status_desfeito', { campos: dados.diffCampos(a, novo, ['status']) });
@@ -5993,19 +6066,101 @@ export function abrirNaoRealizado(id) {
       m.texto = el.querySelector('#nr-texto').value.trim();
       if (!m.opcao) { mostrarErroSheet(el, '[data-erro]', 'Escolha o motivo.'); return; }
       if (m.opcao === 'outro' && !m.texto) { mostrarErroSheet(el, '[data-erro]', 'Descreva o motivo.'); return; }
+      const foto = regras.fotoDoFechamento(servico(id));
       const r = regras.aplicarStatusSimples(id, 'nao_realizado', u, { motivo: m });
       if (!r.ok) { mostrarErroSheet(el, '[data-erro]', r.erro); return; }
-      ui.toast(MENSAGEM_STATUS.nao_realizado);
-      r.notificar();
+      avisarFechamento(MENSAGEM_STATUS.nao_realizado, id, foto, u, { esperado: 'nao_realizado', notificar: r.notificar, depoisDeDesfazer: () => fechar() });
       /* A folha continua aberta (oferece "Reagendar agora") e o rerender global fica adiado enquanto há sheet:
          a tela de trás é atualizada agora, para o feed de Hoje não mostrar "Agendado" com o dado já gravado. */
       ui.rerender();
-      el.querySelector('.sheet-corpo').innerHTML = ui.estadoVazio({ icone: 'alerta', titulo: 'Registrado como não realizado', texto: 'A gestão e quem criou o serviço foram avisados. Quer já marcar uma nova data?' });
+      el.querySelector('.sheet-corpo').innerHTML = ui.estadoVazio({ icone: 'alerta', titulo: 'Registrado como não realizado', texto: 'A gestão e quem criou o serviço recebem o aviso. Quer já marcar uma nova data?' });
       el.querySelector('.sheet-rodape').innerHTML = '<button type="button" class="btn btn-fantasma" data-acao="ui:fechar-sheet">Fechar</button>' +
         '<button type="button" class="btn btn-primario" data-acao="reagendar-agora">Reagendar agora</button>';
     } else if (acao === 'reagendar-agora') {
       fechar();
       duplicar(id);
+    }
+  });
+}
+
+/* ---- Corrigir serviço fechado (16/12/2026) ---- */
+
+/**
+ * Folha "Corrigir" de um serviço fechado: as correções de status que a pessoa tem (regras.correcoesDe), o motivo curto
+ * e opcional com atalhos de um toque, e, para a gerência e quem agendou, o atalho para editar os dados sem mexer no
+ * status. Aplica por regras.corrigirStatus, que audita, e oferece desfazer; o aviso à gestão sai depois da janela.
+ * @param {string} id
+ */
+export function abrirCorrigir(id) {
+  const a = servico(id);
+  const u = usuarioAtual();
+  if (!a || !u) return;
+  if (!regras.statusFinal(a.status)) { ui.toast('Este serviço não está fechado', 'info'); return; }
+  const opcoes = regras.correcoesDe(a, u);
+  const podeDados = regras.podeCorrigirFechado(a, u).dados && podeEditarServico(a, u);
+  if (!opcoes.length && !podeDados) { ui.toast('Só a gerência, quem agendou e a equipe corrigem este serviço', 'erro'); return; }
+  const escolha = { para: (opcoes.find((o) => o.ok) || {}).para || '', motivo: '' };
+  const fechou = textoFechamento(a);
+  const opcaoHTML = (o) => {
+    const info = dados.STATUS_SIMPLES[dados.statusSimples(o.para)];
+    const marcada = o.para === escolha.para;
+    return '<button type="button" class="item corrigir-opcao" role="radio" data-acao="corrigir-para" data-valor="' + esc(o.para) + '" aria-checked="' + (marcada ? 'true' : 'false') + '"' +
+      (marcada ? ' data-ativo' : '') + (o.ok ? '' : ' disabled title="' + esc(o.motivo) + '"') + '>' +
+      '<span class="item-icone"><span class="feed-ponto ' + esc(info.classe) + '" aria-hidden="true"></span></span>' +
+      '<span class="item-corpo"><span class="item-titulo">' + esc(o.rotulo) + '</span><span class="item-sub quebra">' + esc(o.ok ? o.sub : o.motivo) + '</span></span>' +
+      '<span class="corrigir-marca" aria-hidden="true">' + icone('check', 18) + '</span></button>';
+  };
+  const rotuloOk = () => (opcoes.find((o) => o.para === escolha.para) || {}).confirmar || 'Corrigir';
+  const corpo = '<p class="mudo">' + esc(tituloServico(a) + ', ' + util.fmtDataMedia(a.data)) + '</p>' +
+    '<div class="corrigir-agora">' + ui.chipStatus(a.status, { simples: true }) + (fechou ? '<span class="corrigir-quem">' + esc(fechou) + '</span>' : '') + '</div>' +
+    (opcoes.length
+      ? '<div class="campo mt3"><span class="campo-rotulo">Mudar para</span><div class="lista sheet-lista-acoes corrigir-opcoes" role="radiogroup" aria-label="Mudar para">' + opcoes.map(opcaoHTML).join('') + '</div></div>' +
+        '<div class="campo"><span class="campo-rotulo">Motivo <span class="opcional">(opcional)</span></span>' + chipsMotivoHTML(regras.MOTIVOS_CORRECAO, '') + '</div>' +
+        '<div class="campo"><label class="campo-rotulo" for="corr-texto">Detalhes <span class="opcional">(opcional)</span></label><textarea class="areatexto" id="corr-texto" rows="2" placeholder="O que aconteceu, em uma linha"></textarea></div>'
+      : '') +
+    (podeDados
+      ? '<button type="button" class="agendar-link" data-acao="corrigir-dados" data-id="' + esc(a.id) + '">' + icone('editar', 18) +
+        '<span>Corrigir horário, equipe, carro ou endereço</span></button><p class="campo-ajuda">Editar os dados não muda o status.</p>'
+      : '') +
+    '<p class="msg-erro-campo" data-erro hidden></p>';
+  const { el, fechar } = ui.abrirSheet({
+    titulo: 'Corrigir serviço',
+    corpo,
+    rodape: '<button type="button" class="btn btn-fantasma" data-acao="ui:fechar-sheet">Voltar</button>' +
+      (opcoes.length ? '<button type="button" class="btn btn-primario" data-acao="confirmar-correcao"' + (escolha.para ? '' : ' disabled') + '>' + esc(rotuloOk()) + '</button>' : '')
+  });
+  ui.delegar(el, '[data-acao]', 'click', (acao, alvo) => {
+    if (acao === 'corrigir-para') {
+      escolha.para = alvo.getAttribute('data-valor');
+      el.querySelectorAll('[data-acao="corrigir-para"]').forEach((b) => {
+        const ativo = b === alvo;
+        b.setAttribute('aria-checked', ativo ? 'true' : 'false');
+        if (ativo) b.setAttribute('data-ativo', ''); else b.removeAttribute('data-ativo');
+      });
+      const ok = el.querySelector('[data-acao="confirmar-correcao"]');
+      if (ok) { ok.disabled = false; ok.textContent = rotuloOk(); }
+      mostrarErroSheet(el, '[data-erro]', '');
+    } else if (acao === 'escolher-opcao') {
+      const valor = alvo.getAttribute('data-valor');
+      escolha.motivo = escolha.motivo === valor ? '' : valor;
+      marcarChipEscolhido(el, '[data-acao="escolher-opcao"]', escolha.motivo);
+    } else if (acao === 'corrigir-dados') {
+      fechar();
+      ui.irPara(rotaDeEdicao(id));
+    } else if (acao === 'confirmar-correcao') {
+      if (!escolha.para) { mostrarErroSheet(el, '[data-erro]', 'Escolha para onde o serviço vai.'); return; }
+      const texto = (el.querySelector('#corr-texto') || {}).value || '';
+      const r = regras.corrigirStatus(id, escolha.para, u, { motivo: { opcao: escolha.motivo, texto } });
+      if (!r.ok) { mostrarErroSheet(el, '[data-erro]', r.erro); return; }
+      fechar();
+      ui.toastDesfazer('Corrigido: agora ' + dados.rotuloSimples(r.agendamento.status).toLowerCase(), {
+        ms: 8000,
+        aoDesfazer: () => {
+          const d = regras.desfazerFechamento(id, r.foto, u, { deQuemFechou: true, esperado: r.agendamento.status });
+          if (!d.ok) { ui.toast(d.erro || 'Não consegui desfazer', 'erro'); r.notificar(); }
+        },
+        aoConfirmar: r.notificar
+      });
     }
   });
 }
@@ -6075,7 +6230,7 @@ function gravarConclusao(a, u, dadosConclusao) {
   const abertos = checklist.filter((k) => !k.feito).length;
   const inicioMs = util.msDe(a.data, a.horaInicio);
   const concluidoEm = util.clamp(util.msDe(a.data, horaConclusao || a.horaFim), inicioMs, Math.max(inicioMs, quando));
-  return repo.transacao(() => {
+  const depois = repo.transacao(() => {
     let assinaturaId = null;
     if (dataUrl) assinaturaId = repo.criar('assinaturas', { agendamentoId: a.id, dataUrl, por: u.id, quando }).id;
     const novo = repo.atualizar('agendamentos', a.id, {
@@ -6085,9 +6240,12 @@ function gravarConclusao(a, u, dadosConclusao) {
     // Itens marcados na sheet foram feitos antes da conclusão: entram no histórico antes do registro Concluído.
     for (const k of checklist) if (marcados.has(k.id) && !(a.checklist || []).find((x) => x.id === k.id).feito) auditarServico(novo, 'checklist_alterado', { motivo: 'Concluído: ' + k.texto });
     auditarServico(novo, 'servico_concluido', { campos: dados.diffCampos(a, novo, ['status', 'clienteAprovou']), motivo: abertos ? plural(abertos, 'pendência', 'pendências') + ': ' + pendencias : (obs || null) });
-    avisar('status', 'Serviço concluído', nomeCurtoDe(u.nome) + ' concluiu ' + descricaoNotif(novo) + (abertos ? ', com ' + plural(abertos, 'pendência', 'pendências') : ''), gestores().concat(a.criadoPor, supervisores(a)), novo);
     return novo;
   });
+  /* O aviso à gestão sai quando a janela de desfazer fecha (avisarFechamento), não dentro da gravação: desfeito, a
+     gestão não fica com "concluiu" de um serviço que voltou para em andamento. */
+  const notificar = () => avisar('status', 'Serviço concluído', nomeCurtoDe(u.nome) + ' concluiu ' + descricaoNotif(depois) + (abertos ? ', com ' + plural(abertos, 'pendência', 'pendências') : ''), gestores().concat(a.criadoPor, supervisores(a)), depois);
+  return { agendamento: depois, notificar };
 }
 
 /** Sheet de concluir (6.7): pendências, obs, cliente aprovou, assinatura se o tipo pede, hora de conclusão. @param {string} id */
@@ -6167,9 +6325,10 @@ export function abrirConcluir(id) {
       const permite = regras.caminhoSimples(atual, u, 'concluido');
       if (!permite.ok) { mostrarErroSheet(el, '[data-erro]', permite.atual ? 'Este serviço já está concluído' : permite.motivo); return; }
       const dataUrl = pedeAssinatura && !assinatura.pular && assinatura.assinou && assinatura.exportar ? assinatura.exportar() : null;
-      gravarConclusao(atual, u, { marcados, obs: obs.trim(), aprovou, pendencias: pendencias.trim(), horaConclusao: hora, dataUrl });
-      ui.toast('Serviço concluído');
+      const foto = regras.fotoDoFechamento(atual);
+      const g = gravarConclusao(atual, u, { marcados, obs: obs.trim(), aprovou, pendencias: pendencias.trim(), horaConclusao: hora, dataUrl });
       fechar();
+      avisarFechamento('Serviço concluído', id, foto, u, { esperado: 'concluido', notificar: g.notificar });
     }
   });
 }

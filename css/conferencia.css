@@ -1,0 +1,187 @@
+/* Green, parte Conferência: css/conferencia.css
+   Estilo das três telas da Conferência (lista, uma conferência, avisar nova). Prefixo cf-. Só tokens de
+   css/tokens.css (nenhuma cor hex aqui), então o tema escuro vem de graça.
+   As quatro cores da listagem usam tokens que já existem, com o mesmo sentido do PDF "conferência por setor":
+     branco   = --card com contorno --borda-forte (confere)
+     amarelo  = --dourado (divergência anotada)
+     vermelho = --erro (no orçamento e não está no cliente)
+     azul     = --info (no cliente e fora do orçamento)
+   Mobile first; a partir de 1024 px a conferência abre em duas colunas. Sem rolagem horizontal da página. */
+
+.cf { max-width: 1080px; margin: 0 auto; padding: var(--e3) 0 var(--e6); display: flex; flex-direction: column; gap: var(--e4); min-width: 0; }
+.cf-mudo { color: var(--texto-2); }
+.cf .num { font-variant-numeric: tabular-nums; }
+
+/* Faixas de origem dos dados */
+.cf-faixa { display: flex; align-items: flex-start; gap: var(--e2); padding: var(--e3); border-radius: var(--r-m); font-size: var(--t-14); line-height: 1.45; }
+.cf-faixa > .icone { flex: none; margin-top: 1px; }
+.cf-faixa p { margin: 0; }
+.cf-faixa-demo { background: var(--dourado-suave); color: var(--texto); }
+.cf-faixa-demo > .icone { color: var(--alerta); }
+.cf-faixa-erro { background: var(--erro-suave); color: var(--texto); }
+.cf-faixa-erro > .icone { color: var(--erro); }
+.cf-fonte { display: flex; align-items: center; gap: 6px; margin: 0; font-size: var(--t-13); color: var(--texto-2); }
+
+/* Topo da lista */
+.cf-acoes-topo { display: flex; flex-wrap: wrap; gap: var(--e2); }
+.cf-acoes-topo .btn { flex: 1 1 220px; min-width: 0; white-space: normal; text-align: center; }
+.cf-btn-pendencias { position: relative; }
+.cf-contador {
+  display: inline-flex; align-items: center; justify-content: center;
+  min-width: 22px; height: 22px; padding: 0 6px; border-radius: var(--r-pill);
+  background: var(--acao); color: var(--acao-texto); font-size: var(--t-12); font-weight: 700; line-height: 1;
+}
+.cf-filtros { margin-bottom: 0; }
+/* Cada pílula do tamanho do texto dela, e a sobra dividida: "Em andamento 1" ganha mais espaço que "Todas". */
+.cf-filtros .aba-pilula { flex: 1 1 auto; padding: 0 var(--e2); }
+.cf-filtro-num { font-weight: 500; color: var(--texto-3); font-variant-numeric: tabular-nums; }
+.aba-pilula[aria-selected="true"] .cf-filtro-num { color: inherit; }
+
+/* Cartões da lista */
+.cf-cartoes { list-style: none; margin: 0; padding: 0; display: grid; gap: var(--e3); }
+.cf-cartao {
+  display: flex; flex-direction: column; gap: var(--e2); min-width: 0;
+  padding: var(--e4); background: var(--card); border: 1px solid var(--borda); border-radius: var(--r-m);
+  color: var(--texto); text-decoration: none; transition: border-color var(--transicao);
+}
+.cf-cartao:hover { border-color: var(--borda-forte); }
+.cf-cartao[data-situacao="encerrada"] { background: var(--fundo); }
+.cf-cartao-topo { display: flex; align-items: flex-start; justify-content: space-between; gap: var(--e2); min-width: 0; }
+.cf-cartao-cliente { font-size: var(--t-16); font-weight: 600; line-height: 1.3; min-width: 0; overflow-wrap: anywhere; }
+.cf-cartao-meta { font-size: var(--t-14); color: var(--texto-2); overflow-wrap: anywhere; }
+.cf-cartao-valores { display: flex; flex-wrap: wrap; gap: var(--e1) var(--e4); font-size: var(--t-14); }
+.cf-cartao-valores strong { font-weight: 600; }
+.cf-cartao-rodape { display: flex; flex-wrap: wrap; gap: var(--e1) var(--e3); font-size: var(--t-13); }
+.cf-aviso-duvida { display: inline-flex; align-items: center; gap: 5px; color: var(--alerta); font-weight: 600; }
+
+/* Selo da etapa atual */
+.cf-selo {
+  flex: none; display: inline-flex; align-items: center; min-height: 26px; padding: 0 10px; border-radius: var(--r-pill);
+  font-size: var(--t-13); font-weight: 600; white-space: nowrap;
+  background: var(--oliva-suave); color: var(--acao);
+}
+:root[data-tema="escuro"] .cf-selo { color: var(--texto); }
+.cf-selo[data-situacao="aguardando"] { background: var(--dourado-suave); color: var(--alerta); }
+.cf-selo[data-situacao="encerrada"] { background: var(--fundo-2); color: var(--texto-2); }
+
+/* Barrinha das 7 etapas */
+.cf-barra { display: flex; gap: 3px; }
+.cf-barra-passo { flex: 1; height: 6px; border-radius: var(--r-pill); background: var(--fundo-3); }
+.cf-barra-passo.cf-feito { background: var(--acao); }
+:root[data-tema="escuro"] .cf-barra-passo.cf-feito { background: var(--ok); }
+.cf-barra-passo.cf-feito.cf-local { background: var(--ok); }
+
+/* Faixa de cores do resumo */
+.cf-cores { display: flex; gap: 2px; height: 10px; border-radius: var(--r-pill); overflow: hidden; }
+.cf-cor { flex-basis: 0; min-width: 6px; }
+.cf-cor[data-cor="branco"], .cf-ponto[data-cor="branco"] { background: var(--card); box-shadow: inset 0 0 0 1px var(--borda-forte); }
+.cf-cor[data-cor="amarelo"], .cf-ponto[data-cor="amarelo"] { background: var(--dourado); }
+.cf-cor[data-cor="vermelho"], .cf-ponto[data-cor="vermelho"] { background: var(--erro); }
+.cf-cor[data-cor="azul"], .cf-ponto[data-cor="azul"] { background: var(--info); }
+.cf-ponto { display: inline-block; flex: none; width: 10px; height: 10px; border-radius: var(--r-pill); }
+.cf-legenda { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: var(--e1) var(--e4); font-size: var(--t-14); color: var(--texto-2); }
+.cf-legenda li { display: inline-flex; align-items: center; gap: 6px; }
+.cf-legenda-num { font-weight: 600; color: var(--texto); font-variant-numeric: tabular-nums; }
+
+/* Blocos da conferência */
+.cf-bloco { display: flex; flex-direction: column; gap: var(--e3); padding: var(--e4); background: var(--card); border: 1px solid var(--borda); border-radius: var(--r-m); min-width: 0; }
+.cf-bloco-titulo { display: flex; align-items: center; gap: var(--e2); margin: 0; font-size: var(--t-16); font-weight: 600; }
+.cf-cabeca-topo { display: flex; align-items: center; justify-content: space-between; gap: var(--e2); font-size: var(--t-14); }
+.cf-grupo { display: flex; align-items: flex-start; gap: var(--e2); margin: 0; font-size: var(--t-14); overflow-wrap: anywhere; }
+.cf-grupo > .icone { flex: none; color: var(--ok); }
+.cf-grupo .cf-mudo { display: block; font-size: var(--t-12); }
+.cf-colunas { display: grid; gap: var(--e4); min-width: 0; }
+.cf-coluna { display: flex; flex-direction: column; gap: var(--e4); min-width: 0; }
+
+/* Checklist das etapas */
+.cf-etapas { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; }
+.cf-etapa { position: relative; padding: var(--e2) 0 var(--e2) 0; border-top: 1px solid var(--borda); }
+.cf-etapa:first-child { border-top: 0; padding-top: 0; }
+.cf-etapa-marcar {
+  display: flex; align-items: center; gap: var(--e3); width: 100%; min-height: var(--alt-toque);
+  padding: 0; background: none; border: 0; text-align: left; color: var(--texto); font: inherit; cursor: pointer;
+}
+.cf-caixa {
+  flex: none; display: inline-flex; align-items: center; justify-content: center; width: 24px; height: 24px;
+  border: 2px solid var(--borda-forte); border-radius: 6px; background: var(--card); color: var(--acao-texto);
+  transition: background var(--transicao), border-color var(--transicao);
+}
+.cf-etapa.cf-feito .cf-caixa { background: var(--acao); border-color: var(--acao); }
+:root[data-tema="escuro"] .cf-etapa.cf-feito .cf-caixa { background: var(--ok); border-color: var(--ok); color: var(--fundo); }
+.cf-etapa-rotulo { font-size: var(--t-16); font-weight: 600; }
+.cf-etapa.cf-atual .cf-etapa-rotulo::after { content: "agora"; margin-left: var(--e2); padding: 1px 8px; border-radius: var(--r-pill); background: var(--dourado-suave); color: var(--alerta); font-size: var(--t-12); font-weight: 600; vertical-align: 2px; }
+.cf-etapa-claude .cf-etapa-marcar { cursor: default; }
+.cf-etapa-claude .cf-caixa { border-style: dashed; }
+.cf-etapa-sub, .cf-etapa-nota, .cf-local-aviso { margin: 0 0 0 36px; font-size: var(--t-13); line-height: 1.45; }
+.cf-etapa-sub { color: var(--texto-2); }
+.cf-etapa-nota { color: var(--texto); margin-top: 2px; }
+.cf-local-aviso { display: block; color: var(--ok); font-weight: 600; }
+.cf-cabeca .cf-local-aviso, .cf-resposta .cf-local-aviso { margin-left: 0; }
+
+/* Resumo e valores */
+.cf-resumo-pecas { margin: 0; font-size: var(--t-14); }
+.cf-valores { margin: 0; display: flex; flex-direction: column; }
+.cf-valor { display: flex; align-items: baseline; justify-content: space-between; gap: var(--e3); padding: var(--e2) 0; border-top: 1px solid var(--borda); font-size: var(--t-14); }
+.cf-valor:first-child { border-top: 0; }
+.cf-valor dt { display: inline-flex; align-items: center; gap: var(--e2); color: var(--texto-2); min-width: 0; }
+.cf-valor dd { margin: 0; text-align: right; font-weight: 600; white-space: nowrap; }
+.cf-valor-extra { display: block; font-size: var(--t-12); font-weight: 400; color: var(--texto-2); white-space: normal; }
+.cf-valores-acao { padding: var(--e1) var(--e3); background: var(--fundo); border-radius: var(--r-s); }
+.cf-valores-acao .cf-valor { font-size: var(--t-16); }
+.cf-valores-acao .cf-valor dt { color: var(--texto); font-weight: 600; }
+
+/* Arquivos */
+.cf-arquivos { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: var(--e2); }
+.cf-arquivo {
+  display: flex; align-items: center; gap: var(--e3); min-height: var(--alt-toque); padding: var(--e2) var(--e3);
+  border: 1px solid var(--borda-forte); border-radius: var(--r-s); color: var(--texto); text-decoration: none; font-size: var(--t-14); font-weight: 600;
+}
+.cf-arquivo > span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.cf-arquivo > .icone { flex: none; color: var(--texto-2); }
+.cf-arquivo:hover { background: var(--fundo-2); }
+.cf-arquivo-off { border-style: dashed; border-color: var(--borda); color: var(--texto-2); }
+.cf-arquivo-off:hover { background: none; }
+.cf-arquivo-off .cf-mudo { display: block; font-weight: 400; font-size: var(--t-12); }
+
+/* Dúvidas */
+.cf-duvidas { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: var(--e3); }
+.cf-duvida { display: flex; flex-direction: column; gap: var(--e2); padding: var(--e3); border-radius: var(--r-s); background: var(--dourado-suave); }
+.cf-duvida.cf-respondida { background: var(--fundo); }
+.cf-duvida-texto { margin: 0; font-size: var(--t-14); line-height: 1.5; overflow-wrap: anywhere; }
+.cf-resposta { display: flex; flex-direction: column; gap: 4px; align-items: flex-start; padding-left: var(--e3); border-left: 3px solid var(--ok); }
+.cf-resposta-texto { margin: 0; font-size: var(--t-14); font-weight: 600; overflow-wrap: anywhere; }
+.cf-resposta .cf-mudo { margin: 0; font-size: var(--t-13); }
+.cf-resposta .btn { margin-left: calc(var(--e3) * -1); }
+.cf-resposta-campo { margin: 0; }
+.cf-resposta-acoes { display: flex; justify-content: flex-end; gap: var(--e2); margin-top: var(--e2); }
+
+.cf-obs { margin: 0; font-size: var(--t-14); line-height: 1.55; white-space: pre-line; overflow-wrap: anywhere; }
+.cf-rodape { display: flex; flex-wrap: wrap; gap: var(--e2); }
+.cf-rodape .btn { flex: 1 1 240px; min-width: 0; white-space: normal; text-align: center; }
+
+/* Avisar nova conferência */
+.cf-nova { max-width: 640px; }
+.cf-intro { margin: 0; font-size: var(--t-14); line-height: 1.55; color: var(--texto-2); }
+.cf-form { display: flex; flex-direction: column; gap: var(--e3); }
+.cf-form .campo { margin: 0; }
+.cf-form .linha-campos { display: grid; grid-template-columns: 1fr; gap: var(--e3); }
+.cf-check { display: flex; align-items: center; gap: var(--e3); min-height: var(--alt-toque); font-size: var(--t-14); cursor: pointer; }
+.cf-check input { width: 20px; height: 20px; flex: none; accent-color: var(--acao); }
+.cf-form-acoes { display: flex; justify-content: flex-end; gap: var(--e2); }
+
+/* Folha de copiar à mão */
+.cf-copiar-area { width: 100%; min-height: 220px; font-family: var(--fonte-ui); font-size: var(--t-13); line-height: 1.5; }
+
+@media (min-width: 600px) {
+  .cf-form .linha-campos { grid-template-columns: 1fr 1fr; }
+  .cf-acoes-topo .btn { flex: 0 0 auto; }
+  .cf-rodape .btn { flex: 0 0 auto; }
+}
+@media (min-width: 1024px) {
+  .cf { padding-top: var(--e4); }
+  .cf-colunas { grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr); align-items: start; }
+  .cf-cartoes { grid-template-columns: repeat(auto-fill, minmax(320px, 1fr)); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .cf-cartao, .cf-caixa { transition: none; }
+}

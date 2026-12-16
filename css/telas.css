@@ -260,6 +260,37 @@
 .rota-lista .cartao-servico + .cartao-servico { margin-top: 0; }
 .amanha-linha { display: flex; align-items: center; gap: var(--e2); min-height: 44px; font-size: var(--t-14); color: var(--texto-2); margin-top: var(--e5); }
 .amanha-linha strong { color: var(--texto); }
+/* Histórico no fim da tela Hoje (16/12/2026): mesma linha discreta do "Amanhã", logo embaixo dela, com o link escrito. */
+.feed > .amanha-linha.hoje-historico-linha, .quadro > .amanha-linha.hoje-historico-linha { margin-top: 0; border-top: 1px solid var(--borda); }
+.hoje-historico-linha > span:first-of-type { flex: 1 1 auto; min-width: 0; }
+.hoje-historico-ver { flex: none; font-weight: 600; color: var(--acao); white-space: nowrap; }
+.hoje-historico-linha:hover .hoje-historico-ver { text-decoration: underline; }
+
+/* Histórico (16/12/2026): quem fechou e quando, embaixo da linha do serviço, na cor do status. */
+.linha-servico-fechou {
+  display: block;
+  margin-top: 2px;
+  font-size: var(--t-13);
+  font-weight: 600;
+  color: var(--cor-status, var(--texto-2));
+}
+.status-em-andamento .linha-servico-fechou { color: var(--alerta); }
+/* Serviço de dia anterior que ficou aberto: o aviso no tom de alerta, para não ser lido como fechado. */
+.linha-servico-fechou.linha-servico-aberto { color: var(--alerta); }
+
+/* Corrigir serviço fechado (16/12/2026) */
+.detalhe-chips .detalhe-corrigir { min-height: 32px; padding-top: 0; padding-bottom: 0; }
+.rodape-acoes .rodape-corrigir { justify-content: space-between; gap: var(--e2); padding-left: var(--e3); padding-right: var(--e3); }
+.rodape-corrigir .feed-ponto { flex: none; }
+.rodape-corrigir-status { display: inline-flex; align-items: center; gap: var(--e2); min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--texto); }
+.rodape-corrigir-acao { flex: none; display: inline-flex; align-items: center; gap: 6px; color: var(--acao); font-weight: 600; }
+.corrigir-agora { display: flex; flex-wrap: wrap; align-items: center; gap: var(--e2); margin-top: var(--e3); font-size: var(--t-14); color: var(--texto-2); }
+.corrigir-opcoes { gap: 0; }
+.corrigir-opcao { min-height: 56px; }
+.corrigir-opcao[data-ativo] { background: var(--oliva-suave); box-shadow: inset 3px 0 0 var(--acao); }
+.corrigir-opcao[disabled] { opacity: 0.55; cursor: not-allowed; }
+.corrigir-marca { flex: none; display: inline-flex; color: var(--acao); visibility: hidden; }
+.corrigir-opcao[data-ativo] .corrigir-marca { visibility: visible; }
 
 /* Meu dia, variante gestão e setor */
 .meu-dia-secao .lista { gap: var(--e2); }

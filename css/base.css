@@ -569,6 +569,146 @@ input[type="time"], input[type="date"], input[type="number"] {
 /* A faixa de 1280 px não existe mais para a barra lateral: ela já abre em
    240 px a partir de 1024 px (DIRECAO.md, 3.0 e 3.1). */
 
+/* ------------------------------------------------------------------
+   8. Partes do sistema (16/12/2026): Agenda, Pousada e Conferência
+   Só aparece para quem vê mais de uma parte. Desktop: o seletor no topo
+   da lateral, logo abaixo da marca, abre a lista por cima dos itens.
+   Celular e tablet: o chip discreto acima do título de cada tela abre a
+   folha "Partes do sistema". As linhas da lista são as mesmas nos dois.
+   ------------------------------------------------------------------ */
+.cab-parte {
+  display: flex;
+  /* 4 px até o título: o anel de foco do chip não encosta nele. */
+  padding: var(--e2) var(--e4) var(--e1);
+}
+@media (min-width: 720px) and (max-width: 1023px) {
+  #cabecalho .cab-parte { max-width: calc(680px + var(--e4) * 2); margin-left: auto; margin-right: auto; }
+}
+.cab-parte-chip {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  min-height: 28px;
+  padding: 0 var(--e2) 0 var(--e3);
+  border-radius: var(--r-pill);
+  background: var(--fundo-2);
+  color: var(--texto-2);
+  font-size: var(--t-13);
+  font-weight: 600;
+  transition: background var(--transicao), color var(--transicao);
+}
+/* Alvo de toque de 44 px sem engordar a faixa: a área de clique passa da borda do chip. */
+.cab-parte-chip::after { content: ""; position: absolute; inset: -8px -6px; }
+.cab-parte-chip:hover, .cab-parte-chip:active { background: var(--fundo-3); color: var(--texto); }
+.cab-parte-chip .icone { flex: none; }
+.cab-parte-chip:focus-visible { outline-offset: 0; }
+/* A faixa do título fica colada no chip: os dois juntos leem como um cabeçalho só. */
+.cab-parte + .cab-tela { min-height: 48px; padding-top: 0; }
+@media (min-width: 1024px) {
+  .cab-parte { display: none; }
+  .cab-parte + .cab-tela { min-height: var(--alt-cab); padding-top: var(--e1); }
+}
+
+.partes-lista { display: flex; flex-direction: column; gap: var(--e1); }
+.parte-opcao {
+  display: flex;
+  align-items: center;
+  gap: var(--e3);
+  width: 100%;
+  min-height: 56px;
+  padding: var(--e2) var(--e3);
+  border-radius: var(--r-s);
+  text-align: left;
+  transition: background var(--transicao);
+}
+.parte-opcao:hover { background: var(--fundo-2); }
+.parte-opcao-icone {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 36px;
+  height: 36px;
+  border-radius: var(--r-s);
+  background: var(--fundo-2);
+  color: var(--texto-2);
+}
+.parte-opcao[aria-current="true"] .parte-opcao-icone { background: var(--oliva-suave); color: var(--acao); }
+.parte-opcao-corpo { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px; }
+.parte-opcao-nome { font-size: var(--t-14); font-weight: 600; color: var(--texto); }
+.parte-opcao-resumo { font-size: var(--t-13); line-height: 1.3; color: var(--texto-2); }
+.parte-opcao-marca { flex: none; display: flex; color: var(--acao); }
+.sheet-partes .parte-opcao { min-height: 64px; }
+.sheet-partes .parte-opcao-icone { width: 40px; height: 40px; }
+.sheet-partes .parte-opcao-nome { font-size: var(--t-16); }
+
+@media (min-width: 1024px) {
+  #nav-lateral .nav-topo:has(+ .nav-parte) { padding-bottom: var(--e4); }
+  #nav-lateral .nav-parte { position: relative; margin-bottom: var(--e4); }
+  #nav-lateral .nav-parte-botao {
+    display: flex;
+    align-items: center;
+    gap: var(--e2);
+    width: 100%;
+    min-height: 48px;
+    padding: 0 var(--e3) 0 var(--e2);
+    border: 1px solid var(--borda);
+    border-radius: var(--r-m);
+    background: var(--card);
+    color: var(--texto);
+    font-size: var(--t-14);
+    font-weight: 600;
+    transition: background var(--transicao), border-color var(--transicao);
+  }
+  #nav-lateral .nav-parte-botao:hover { background: var(--fundo-2); }
+  #nav-lateral .nav-parte-botao[aria-expanded="true"] { border-color: var(--borda-forte); }
+  #nav-lateral .nav-parte-icone {
+    flex: none;
+    display: grid;
+    place-items: center;
+    width: 32px;
+    height: 32px;
+    border-radius: var(--r-s);
+    background: var(--oliva-suave);
+    color: var(--acao);
+  }
+  #nav-lateral .nav-parte-nome { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  #nav-lateral .nav-parte-seta { flex: none; margin-left: auto; color: var(--texto-2); transition: transform var(--transicao); }
+  #nav-lateral .nav-parte-botao[aria-expanded="true"] .nav-parte-seta { transform: rotate(180deg); }
+  #nav-lateral .nav-parte-lista {
+    position: absolute;
+    top: calc(100% + var(--e1));
+    left: 0;
+    /* Mais larga que a lateral, por cima do conteúdo: o resumo de cada parte cabe em uma linha. */
+    width: 340px;
+    z-index: 40;
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    padding: var(--e1);
+    background: var(--card);
+    border: 1px solid var(--borda);
+    border-radius: var(--r-m);
+    box-shadow: var(--sombra-2);
+  }
+  #nav-lateral .nav-parte-lista[hidden] { display: none; }
+  #nav-lateral .parte-opcao { padding: var(--e2); white-space: normal; }
+  /* A lista sobrepõe os itens: a lateral não pode cortar a sombra nem a lista. */
+  #nav-lateral:has(.nav-parte-lista:not([hidden])) { overflow: visible; }
+}
+
+/* Cadastros, Usuários: o bloco "Partes liberadas", uma caixa por parte com o resumo dela embaixo do nome. */
+.partes-liberadas { display: flex; flex-direction: column; gap: var(--e1); }
+.partes-liberadas-item { align-items: flex-start; padding: var(--e2) 0; }
+.partes-liberadas-item .caixa-marcar { margin-top: 1px; }
+.partes-liberadas-texto { display: flex; flex-direction: column; gap: 1px; min-width: 0; }
+.partes-liberadas-nome { font-weight: 600; }
+.partes-liberadas-resumo { font-size: var(--t-13); color: var(--texto-2); }
+/* Parte que o perfil já dá: caixa marcada e travada, texto legível (a caixa esmaece, a linha não) e o "Pelo perfil". */
+.partes-liberadas-item:has(input:disabled) { opacity: 1; }
+.partes-liberadas-item:has(input:disabled) .caixa-marcar { opacity: 0.55; }
+.partes-liberadas-perfil { font-size: var(--t-12); font-weight: 600; color: var(--acao); }
+
 /* Impressão: só o conteúdo */
 @media print {
   #nav-inferior, #nav-lateral, #camada-fab, #toasts, #faixa-estado { display: none !important; }

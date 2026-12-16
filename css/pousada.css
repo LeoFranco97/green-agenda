@@ -1,0 +1,586 @@
+/* Green, parte Pousada: css/pousada.css
+   As telas da Pousada Green Beach (#/pousada, #/pousada/mapa, #/pousada/faturamento). Só classes pz-. Nenhum hex:
+   só tokens de css/tokens.css e color-mix sobre eles, então o tema escuro vem de graça.
+
+   Regras da parte:
+   - cor tem um trabalho só, o canal de venda (pz-canal-*, que define --pz-cor); o estado da reserva é forma
+     (contorno a chegar, cheio hospedado, apagado saiu, listrado bloqueio);
+   - nenhuma sombra, nenhuma moldura decorativa; separação por fio e superfície;
+   - alinhado à esquerda, numerais tabulares na parte inteira;
+   - celular primeiro: sem rolagem horizontal da página, só dentro do mapa e das tabelas.
+
+   Índice:
+   1. Raiz, abas e cabeçalho
+   2. Selo da fonte, avisos, lacunas e Mais opções
+   3. Canais e estados
+   4. Números, blocos e listas do painel
+   5. Próximos 7 dias e faturamento do mês
+   6. Mapa de ocupação
+   7. Faturamento
+   8. Ficha da reserva e folha do endereço
+   9. Telas maiores */
+
+/* ==================================================================
+   1. Raiz, abas e cabeçalho
+   ================================================================== */
+.pz {
+  width: 100%;
+  padding-top: var(--e3);
+  font-variant-numeric: tabular-nums;
+  display: flex;
+  flex-direction: column;
+  gap: var(--e4);
+  min-width: 0;
+}
+.pz > * { min-width: 0; }
+.pz p { margin: 0; }
+
+.pz-abas {
+  display: flex;
+  gap: var(--e1);
+  border-bottom: 1px solid var(--borda);
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+.pz-abas::-webkit-scrollbar { display: none; }
+.pz-aba {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: var(--alt-toque);
+  padding: 0 var(--e3);
+  color: var(--texto-2);
+  font-size: var(--t-14);
+  font-weight: 500;
+  text-decoration: none;
+  white-space: nowrap;
+  border-bottom: 2px solid transparent;
+  margin-bottom: -1px;
+}
+.pz-aba:hover { color: var(--texto); }
+.pz-aba[aria-current="page"] { color: var(--texto); font-weight: 600; border-bottom-color: var(--acao); }
+.pz-aba:focus-visible { outline: 2px solid var(--foco); outline-offset: -2px; border-radius: var(--r-s); }
+
+.pz-hmax-curto { display: none; }
+@media (max-width: 479px) {
+  .pz-hmax-longo { display: none; }
+  .pz-hmax-curto { display: inline; }
+}
+
+.pz-titulo {
+  font-size: var(--t-16);
+  font-weight: 600;
+  color: var(--texto);
+  margin: 0;
+}
+.pz-contagem {
+  display: inline-block;
+  min-width: 22px;
+  padding: 0 6px;
+  margin-left: 4px;
+  border-radius: var(--r-pill);
+  background: var(--fundo-2);
+  color: var(--texto-2);
+  font-size: var(--t-13);
+  font-weight: 600;
+  text-align: center;
+  vertical-align: 1px;
+}
+.pz-link {
+  color: var(--acao);
+  font-size: var(--t-14);
+  font-weight: 500;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  text-decoration-color: color-mix(in srgb, var(--acao) 35%, transparent);
+  white-space: nowrap;
+}
+.pz-mudo { color: var(--texto-3); }
+.pz-texto { font-size: var(--t-14); line-height: 1.5; color: var(--texto-2); }
+.pz-nota { font-size: var(--t-13); line-height: 1.45; color: var(--texto-3); margin-top: var(--e2) !important; }
+/* A regra da soma do período e a nota da ocupação do dia (16/12/2026): texto pequeno, ícone alinhado à primeira linha. */
+.pz-metodo, .pz-nota-ocupacao { display: flex; gap: var(--e2); align-items: flex-start; max-width: 72ch; }
+.pz-metodo .icone, .pz-nota-ocupacao .icone { flex: none; margin-top: 2px; }
+
+.pz-espera-texto { font-size: var(--t-14); color: var(--texto-2); }
+
+/* ==================================================================
+   2. Selo da fonte, avisos, lacunas e Mais opções
+   ================================================================== */
+.pz-selo {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  align-items: start;
+  gap: var(--e1) var(--e3);
+  padding: var(--e3) var(--e4);
+  border-radius: var(--r-m);
+  border: 1px solid var(--borda);
+  background: var(--card);
+}
+.pz-selo-marca { display: flex; padding-top: 2px; }
+.pz-selo-titulo { font-size: var(--t-16); font-weight: 600; color: var(--texto); line-height: 1.35; }
+.pz-selo-texto { font-size: var(--t-13); color: var(--texto-2); line-height: 1.45; margin-top: 2px !important; }
+.pz-selo-acao { grid-column: 2; justify-self: start; margin-left: calc(var(--e3) * -1); }
+.pz-selo-ok .pz-selo-marca { color: var(--ok); }
+.pz-selo-velho { background: var(--alerta-suave); border-color: color-mix(in srgb, var(--alerta) 45%, transparent); }
+.pz-selo-velho .pz-selo-marca { color: var(--alerta); }
+.pz-selo-demo { background: var(--info-suave); border-color: color-mix(in srgb, var(--info) 35%, transparent); }
+.pz-selo-demo .pz-selo-marca { color: var(--info); }
+.pz-selo-erro { background: var(--erro-suave); border-color: color-mix(in srgb, var(--erro) 45%, transparent); }
+.pz-selo-erro .pz-selo-marca { color: var(--erro); }
+
+.pz-aviso {
+  display: flex;
+  gap: var(--e2);
+  align-items: flex-start;
+  padding: var(--e3);
+  border-radius: var(--r-s);
+  background: var(--alerta-suave);
+  color: var(--texto);
+  font-size: var(--t-14);
+  line-height: 1.45;
+}
+.pz-aviso > .icone { flex: none; color: var(--alerta); margin-top: 1px; }
+
+.pz-lacunas, .pz-mais {
+  border: 1px solid var(--borda);
+  border-radius: var(--r-m);
+  background: var(--card);
+}
+.pz-lacunas-resumo, .pz-mais-resumo {
+  display: flex;
+  align-items: center;
+  gap: var(--e2);
+  min-height: var(--alt-toque);
+  padding: 0 var(--e4);
+  cursor: pointer;
+  font-size: var(--t-14);
+  font-weight: 500;
+  color: var(--texto);
+  list-style: none;
+}
+.pz-lacunas-resumo::-webkit-details-marker, .pz-mais-resumo::-webkit-details-marker { display: none; }
+.pz-lacunas-resumo::after, .pz-mais-resumo::after {
+  content: "";
+  margin-left: auto;
+  width: 8px; height: 8px;
+  border-right: 2px solid var(--texto-3);
+  border-bottom: 2px solid var(--texto-3);
+  transform: translateY(-2px) rotate(45deg);
+  transition: transform var(--transicao);
+}
+details[open] > .pz-lacunas-resumo::after, details[open] > .pz-mais-resumo::after { transform: translateY(2px) rotate(-135deg); }
+.pz-lacunas-resumo > .icone { color: var(--alerta); flex: none; }
+.pz-mais-resumo > .icone { color: var(--texto-3); flex: none; }
+.pz-lacunas-titulo { font-size: var(--t-12); font-weight: 600; text-transform: uppercase; letter-spacing: 0.04em; color: var(--texto-3); padding: 0 var(--e4); margin-top: var(--e2) !important; }
+.pz-lacunas-lista { margin: var(--e1) 0 var(--e3); padding: 0 var(--e4) 0 calc(var(--e4) + 18px); font-size: var(--t-14); color: var(--texto-2); line-height: 1.5; }
+.pz-mais-corpo { padding: 0 var(--e4) var(--e4); display: flex; flex-direction: column; gap: var(--e3); }
+.pz-mais-linha { display: flex; align-items: center; justify-content: space-between; gap: var(--e3); padding-top: var(--e3); border-top: 1px solid var(--borda); }
+.pz-mais-rotulo { font-size: var(--t-14); font-weight: 600; color: var(--texto); }
+.pz-mais-linha .pz-mudo { font-size: var(--t-13); }
+
+/* ==================================================================
+   3. Canais e estados
+   ================================================================== */
+.pz-canal-direto { --pz-cor: var(--carro-1); }
+.pz-canal-booking { --pz-cor: var(--carro-3); }
+.pz-canal-expedia { --pz-cor: var(--carro-4); }
+.pz-canal-airbnb { --pz-cor: var(--erro); }
+.pz-canal-decolar { --pz-cor: var(--carro-2); }
+.pz-canal-outros { --pz-cor: var(--texto-2); }
+.pz-canal-bloqueio { --pz-cor: var(--texto-3); }
+
+.pz-canal { display: inline-flex; align-items: center; gap: 6px; font-size: var(--t-13); color: var(--texto-2); white-space: nowrap; }
+.pz-canal-ponto { width: 10px; height: 10px; border-radius: 50%; background: var(--pz-cor); flex: none; }
+
+/* Estado como texto (ficha da reserva) */
+.pz-ficha-estado { display: inline-flex; align-items: center; gap: 6px; font-size: var(--t-13); font-weight: 600; }
+.pz-ficha-estado::before { content: ""; width: 8px; height: 8px; border-radius: 50%; background: currentColor; }
+.pz-ficha-estado.pz-est-a_chegar, .pz-ficha-estado.pz-est-chega_hoje { color: var(--info); }
+.pz-ficha-estado.pz-est-hospedado { color: var(--ok); }
+.pz-ficha-estado.pz-est-sai_hoje { color: var(--alerta); }
+.pz-ficha-estado.pz-est-saiu, .pz-ficha-estado.pz-est-bloqueio { color: var(--texto-3); }
+.pz-ficha-estado.pz-est-cancelada, .pz-ficha-estado.pz-est-no_show { color: var(--erro); }
+
+/* Estado como forma (barra do mapa e amostra da legenda) */
+.pz-barra, .pz-leg-amostra {
+  background: var(--pz-cor, var(--texto-2));
+  color: var(--texto-inverso);
+  border: 2px solid var(--pz-cor, var(--texto-2));
+}
+.pz-leg-amostra { --pz-cor: var(--texto-2); }
+.pz-barra.pz-est-a_chegar, .pz-barra.pz-est-chega_hoje, .pz-leg-amostra.pz-est-a_chegar {
+  background: var(--card);
+  color: var(--texto);
+}
+.pz-barra.pz-est-chega_hoje { border-width: 3px; font-weight: 600; }
+.pz-barra.pz-est-saiu, .pz-leg-amostra.pz-est-saiu {
+  background: color-mix(in srgb, var(--pz-cor, var(--texto-2)) 22%, var(--card));
+  border-color: transparent;
+  color: var(--texto-2);
+}
+.pz-barra.pz-canal-bloqueio, .pz-leg-amostra.pz-canal-bloqueio {
+  background: repeating-linear-gradient(135deg, var(--fundo-2) 0 5px, color-mix(in srgb, var(--texto-3) 28%, var(--fundo-2)) 5px 9px);
+  border: 1px dashed var(--texto-3);
+  color: var(--texto-2);
+}
+
+/* ==================================================================
+   4. Números, blocos e listas do painel
+   ================================================================== */
+.pz-numeros {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--e2);
+}
+.pz-numero {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: var(--e3) var(--e4);
+  border: 1px solid var(--borda);
+  border-radius: var(--r-m);
+  background: var(--card);
+  min-width: 0;
+}
+.pz-numero-rotulo { font-size: var(--t-13); color: var(--texto-2); font-weight: 500; }
+.pz-numero-valor { font-size: var(--t-28); font-weight: 600; color: var(--texto); line-height: 1.15; letter-spacing: -0.01em; overflow-wrap: anywhere; }
+/* Valor de dinheiro não quebra no meio ("R$" sozinho numa linha); a grade abaixo dá a largura que ele pede. */
+.pz-numeros-6 .pz-numero-valor { font-size: var(--t-20); white-space: nowrap; overflow-wrap: normal; }
+.pz-numero-de { font-size: var(--t-16); font-weight: 500; color: var(--texto-3); }
+.pz-numero-sub { font-size: var(--t-12); color: var(--texto-3); line-height: 1.35; }
+.pz-medidor { display: block; height: 6px; margin-top: var(--e2); border-radius: var(--r-pill); background: var(--fundo-2); overflow: hidden; }
+.pz-medidor-barra { display: block; height: 100%; background: var(--acao); border-radius: var(--r-pill); }
+
+.pz-painel-grade, .pz-painel-col { display: flex; flex-direction: column; gap: var(--e4); min-width: 0; }
+
+.pz-bloco {
+  border: 1px solid var(--borda);
+  border-radius: var(--r-m);
+  background: var(--card);
+  padding: var(--e4);
+  min-width: 0;
+}
+.pz-bloco > .pz-titulo { margin-bottom: var(--e2); }
+.pz-bloco-cab { display: flex; align-items: baseline; justify-content: space-between; gap: var(--e3); margin-bottom: var(--e3); flex-wrap: wrap; }
+.pz-bloco-recolhe > summary { cursor: pointer; list-style: none; display: flex; align-items: center; min-height: 32px; }
+.pz-bloco-recolhe > summary::-webkit-details-marker { display: none; }
+.pz-bloco-recolhe > summary::after {
+  content: "";
+  margin-left: auto;
+  width: 8px; height: 8px;
+  border-right: 2px solid var(--texto-3);
+  border-bottom: 2px solid var(--texto-3);
+  transform: translateY(-2px) rotate(45deg);
+}
+.pz-bloco-recolhe[open] > summary::after { transform: translateY(2px) rotate(-135deg); }
+.pz-bloco-recolhe[open] > summary { margin-bottom: var(--e2); }
+
+.pz-linhas { list-style: none; margin: 0; padding: 0; }
+.pz-linhas li + li { border-top: 1px solid var(--borda); }
+.pz-linha {
+  display: grid;
+  grid-template-columns: 44px minmax(0, 1fr) auto;
+  align-items: center;
+  gap: var(--e3);
+  width: 100%;
+  min-height: 56px;
+  padding: var(--e2) 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.pz-linha:hover .pz-linha-nome { text-decoration: underline; text-underline-offset: 3px; }
+.pz-linha:focus-visible { outline: 2px solid var(--foco); outline-offset: 2px; border-radius: var(--r-s); }
+.pz-linha-quarto {
+  display: flex; align-items: center; justify-content: center;
+  height: 36px;
+  border-radius: var(--r-s);
+  background: var(--fundo-2);
+  font-size: var(--t-14);
+  font-weight: 600;
+  color: var(--texto);
+}
+.pz-linha-corpo { display: flex; flex-direction: column; min-width: 0; }
+.pz-linha-nome { font-size: var(--t-16); font-weight: 500; color: var(--texto); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.pz-linha-sub { font-size: var(--t-13); color: var(--texto-2); line-height: 1.35; }
+.pz-vazio-linha { font-size: var(--t-14); color: var(--texto-3); padding: var(--e2) 0; }
+
+/* ==================================================================
+   5. Próximos 7 dias e faturamento do mês
+   ================================================================== */
+.pz-semana { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: var(--e1); }
+.pz-semana-dia { display: flex; flex-direction: column; align-items: center; gap: 2px; min-width: 0; }
+.pz-semana-pct { font-size: var(--t-12); font-weight: 600; color: var(--texto-2); }
+.pz-semana-trilho { position: relative; width: 100%; max-width: 36px; height: 72px; border-radius: var(--r-s); background: var(--fundo-2); overflow: hidden; }
+.pz-semana-barra { position: absolute; left: 0; right: 0; bottom: 0; border-radius: var(--r-s) var(--r-s) 0 0; background: var(--acao); }
+.pz-semana-barra.pz-nivel-baixo { background: color-mix(in srgb, var(--acao) 45%, var(--fundo-2)); }
+.pz-semana-nome { font-size: var(--t-12); color: var(--texto-2); text-transform: capitalize; margin-top: 2px; }
+.pz-semana-data { font-size: var(--t-12); color: var(--texto-3); white-space: nowrap; }
+.pz-semana-qtd { font-size: var(--t-12); color: var(--texto-3); }
+.pz-semana-dia.pz-hoje .pz-semana-nome, .pz-semana-dia.pz-hoje .pz-semana-pct { color: var(--texto); font-weight: 700; }
+
+.pz-fat-valor { font-size: var(--t-28); font-weight: 600; color: var(--texto); line-height: 1.15; display: flex; align-items: center; flex-wrap: wrap; gap: var(--e2); }
+.pz-fat-sub { font-size: var(--t-13); color: var(--texto-3); margin-top: 2px !important; line-height: 1.4; }
+.pz-fat-comp { font-size: var(--t-14); color: var(--texto-2); margin-top: var(--e2) !important; line-height: 1.45; }
+.pz-var { display: inline-block; font-weight: 700; padding: 0 6px; border-radius: var(--r-s); }
+.pz-var-sobe { color: var(--ok); background: var(--ok-suave); }
+.pz-var-desce { color: var(--erro); background: var(--erro-suave); }
+.pz-var-igual { color: var(--texto-2); background: var(--fundo-2); }
+
+.pz-minis { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--e3) var(--e4); margin: var(--e4) 0 0; padding-top: var(--e3); border-top: 1px solid var(--borda); }
+.pz-mini dt { font-size: var(--t-13); color: var(--texto-2); }
+.pz-mini dd { margin: 0; display: flex; flex-direction: column; }
+.pz-mini-valor { font-size: var(--t-16); font-weight: 600; color: var(--texto); }
+.pz-mini-antes { font-size: var(--t-12); color: var(--texto-3); }
+
+.pz-etiqueta {
+  display: inline-block;
+  padding: 1px 8px;
+  border-radius: var(--r-pill);
+  background: var(--fundo-2);
+  color: var(--texto-2);
+  font-size: var(--t-12);
+  font-weight: 500;
+  white-space: nowrap;
+  vertical-align: 2px;
+}
+.pz-etiqueta-estimativa { background: var(--info-suave); color: var(--info); }
+.pz-etiqueta-parcial { background: var(--alerta-suave); color: var(--alerta); }
+.pz-fat-valor .pz-etiqueta { vertical-align: 0; }
+
+/* ==================================================================
+   6. Mapa de ocupação
+   ================================================================== */
+.pz-mapa-controles { display: flex; align-items: center; justify-content: space-between; gap: var(--e3); }
+.pz-mapa-nav { display: flex; align-items: center; gap: var(--e1); min-width: 0; }
+.pz-mapa-periodo { font-size: var(--t-16); font-weight: 600; color: var(--texto); white-space: nowrap; min-width: 0; }
+
+.pz-mapa-rolagem {
+  overflow-x: auto;
+  overscroll-behavior-x: contain;
+  -webkit-overflow-scrolling: touch;
+  border: 1px solid var(--borda);
+  border-radius: var(--r-m);
+  background: var(--card);
+}
+.pz-mapa-rolagem:focus-visible { outline: 2px solid var(--foco); outline-offset: 2px; }
+
+.pz-grade {
+  --pz-col-quarto: 68px;
+  --pz-meio: 20px;
+  --pz-linha: 36px;
+  --pz-linha-grupo: 28px;
+  display: grid;
+  width: max-content;
+  min-width: 100%;
+  position: relative;
+}
+.pz-g-col { border-left: 1px solid var(--borda); }
+.pz-g-col.pz-fds { background: color-mix(in srgb, var(--fundo-2) 55%, transparent); }
+.pz-g-col.pz-mes-novo { border-left: 2px solid var(--borda-forte); }
+.pz-g-col.pz-hoje { background: color-mix(in srgb, var(--dourado) 14%, transparent); box-shadow: inset 2px 0 0 var(--dourado), inset -2px 0 0 var(--dourado); }
+
+.pz-g-canto {
+  position: sticky; left: 0; z-index: 4;
+  display: flex; flex-direction: column; justify-content: space-between;
+  padding: var(--e2);
+  background: var(--card);
+  border-right: 1px solid var(--borda-forte);
+  border-bottom: 1px solid var(--borda-forte);
+  font-size: var(--t-12);
+  color: var(--texto-3);
+  font-weight: 600;
+}
+.pz-g-canto-livres { font-weight: 500; }
+.pz-g-dia {
+  display: flex; flex-direction: column; align-items: center;
+  padding: var(--e2) 0 2px;
+  font-size: var(--t-12);
+  color: var(--texto-2);
+  position: relative; z-index: 1;
+}
+.pz-g-dia-sem { text-transform: lowercase; }
+.pz-g-dia-num { font-size: var(--t-14); font-weight: 600; color: var(--texto); white-space: nowrap; }
+.pz-g-dia-num small { font-size: var(--t-12); font-weight: 500; color: var(--texto-3); }
+.pz-g-dia.pz-hoje .pz-g-dia-sem { color: var(--alerta); font-weight: 700; }
+.pz-g-livres {
+  text-align: center;
+  font-size: var(--t-12);
+  font-weight: 600;
+  color: var(--texto-2);
+  padding: 2px 0 var(--e1);
+  border-bottom: 1px solid var(--borda-forte);
+  position: relative; z-index: 1;
+}
+.pz-g-livres.pz-lotado { color: var(--erro); }
+
+.pz-g-grupo {
+  position: relative; z-index: 1;
+  display: flex; align-items: center; gap: var(--e2);
+  padding: 0 var(--e2);
+  background: var(--fundo-2);
+  font-size: var(--t-12);
+  color: var(--texto-2);
+}
+.pz-g-grupo-nome { position: sticky; left: var(--e2); font-weight: 600; text-transform: uppercase; letter-spacing: 0.04em; white-space: nowrap; }
+.pz-g-grupo-qtd { position: sticky; left: 160px; white-space: nowrap; color: var(--texto-3); }
+.pz-g-quarto {
+  position: sticky; left: 0; z-index: 3;
+  grid-column: 1;
+  display: flex; align-items: center; gap: 4px;
+  padding: 0 var(--e2);
+  background: var(--card);
+  border-right: 1px solid var(--borda-forte);
+  border-bottom: 1px solid var(--borda);
+  font-size: var(--t-14);
+  font-weight: 600;
+  color: var(--texto);
+}
+.pz-g-quarto[data-sobreposto] { background: var(--alerta-suave); }
+.pz-g-quarto-aviso { display: inline-flex; color: var(--alerta); }
+.pz-g-faixa { border-bottom: 1px solid var(--borda); }
+
+.pz-barra {
+  position: relative; z-index: 2;
+  display: flex; align-items: center; gap: 4px;
+  margin: 4px 2px;
+  padding: 0 6px;
+  min-width: 0;
+  border-radius: 6px;
+  font: inherit;
+  font-size: var(--t-12);
+  font-weight: 500;
+  text-align: left;
+  cursor: pointer;
+  overflow: hidden;
+}
+.pz-barra:hover { filter: brightness(1.06); }
+.pz-barra:focus-visible { outline: 2px solid var(--foco); outline-offset: 1px; z-index: 5; }
+.pz-barra.pz-corta-ini { border-top-left-radius: 0; border-bottom-left-radius: 0; margin-left: 0; border-left-width: 0; }
+.pz-barra.pz-corta-fim { border-top-right-radius: 0; border-bottom-right-radius: 0; margin-right: 0; border-right-width: 0; }
+.pz-barra-nome { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+.pz-barra-marca { display: inline-flex; flex: none; margin-left: auto; }
+
+.pz-legenda {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--e3);
+  padding: var(--e4);
+  border: 1px solid var(--borda);
+  border-radius: var(--r-m);
+  background: var(--card);
+}
+.pz-legenda-titulo { font-size: var(--t-12); font-weight: 600; text-transform: uppercase; letter-spacing: 0.04em; color: var(--texto-3); margin: 0 0 var(--e2); }
+.pz-legenda-lista { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: var(--e2) var(--e4); }
+.pz-leg-estado { display: inline-flex; align-items: center; gap: 6px; font-size: var(--t-13); color: var(--texto-2); }
+.pz-leg-amostra { display: inline-flex; align-items: center; justify-content: center; width: 28px; height: 14px; border-radius: 4px; }
+.pz-legenda-nota { font-size: var(--t-13); color: var(--texto-3); line-height: 1.45; }
+
+/* ==================================================================
+   7. Faturamento
+   ================================================================== */
+.pz-filtro { display: flex; flex-wrap: wrap; align-items: flex-end; gap: var(--e3); }
+.pz-filtro-campo { display: flex; flex-direction: column; gap: 4px; flex: 1 1 140px; min-width: 0; }
+.pz-filtro-campo .selecao { width: 100%; }
+.pz-filtro-tudo { flex: none; }
+.pz-periodo-texto { font-size: var(--t-13); color: var(--texto-2); line-height: 1.45; }
+
+.pz-numeros-6 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+
+.pz-fat-grade { display: flex; flex-direction: column; gap: var(--e4); min-width: 0; }
+
+.pz-barras {
+  display: flex;
+  align-items: stretch;
+  gap: var(--e2);
+  overflow-x: auto;
+  padding-bottom: var(--e1);
+}
+.pz-barras-col { flex: 1 0 52px; display: flex; flex-direction: column; align-items: center; gap: 2px; min-width: 52px; }
+.pz-barras-valor { font-size: var(--t-12); font-weight: 600; color: var(--texto-2); white-space: nowrap; }
+.pz-barras-est { color: var(--info); margin-left: 1px; }
+.pz-barras-trilho { position: relative; width: 100%; max-width: 40px; height: 140px; }
+.pz-barras-barra { position: absolute; left: 0; right: 0; bottom: 0; border-radius: var(--r-s) var(--r-s) 0 0; background: var(--acao); min-height: 2px; }
+.pz-barras-col.pz-futuro .pz-barras-barra {
+  background: repeating-linear-gradient(135deg, color-mix(in srgb, var(--acao) 55%, var(--card)) 0 4px, color-mix(in srgb, var(--acao) 25%, var(--card)) 4px 8px);
+  border: 1px solid var(--acao);
+}
+.pz-barras-col.pz-atual .pz-barras-barra { background: color-mix(in srgb, var(--acao) 80%, var(--dourado)); }
+.pz-barras-mes { font-size: var(--t-12); color: var(--texto); font-weight: 600; white-space: nowrap; }
+.pz-barras-ocup { font-size: var(--t-12); color: var(--texto-3); }
+.pz-barras-marca { font-size: var(--t-12); color: var(--texto-3); min-height: 30px; line-height: 1.25; text-align: center; }
+
+.pz-pilha { display: flex; height: 12px; border-radius: var(--r-pill); overflow: hidden; gap: 2px; margin: var(--e2) 0 var(--e3); }
+.pz-pilha-parte { flex-basis: 0; background: var(--pz-cor); min-width: 2px; }
+
+.pz-tabela-rolagem { overflow-x: auto; -webkit-overflow-scrolling: touch; }
+.pz-tabela-rolagem:focus-visible { outline: 2px solid var(--foco); outline-offset: 2px; }
+.pz-tabela { width: 100%; border-collapse: collapse; font-size: var(--t-14); }
+.pz-tabela th, .pz-tabela td { padding: var(--e2) var(--e3); text-align: right; white-space: nowrap; border-bottom: 1px solid var(--borda); }
+.pz-tabela th:first-child, .pz-tabela td:first-child { text-align: left; padding-left: 0; }
+.pz-tabela thead th { font-size: var(--t-12); font-weight: 600; color: var(--texto-3); text-transform: uppercase; letter-spacing: 0.03em; }
+/* O título da coluna quebra em duas linhas quando falta largura ("Contra o mês anterior"), em vez de empurrar a tabela
+   para a rolagem de dentro; com largura sobrando, fica numa linha só. */
+.pz-tabela thead th { white-space: normal; vertical-align: bottom; line-height: 1.3; }
+.pz-tabela tbody th { font-weight: 500; color: var(--texto); }
+.pz-tabela-meses tbody th { white-space: normal; min-width: 128px; }
+.pz-mes-etiquetas { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 4px; }
+.pz-mes-etiquetas .pz-etiqueta { margin: 0; }
+.pz-titulo-sub { font-size: var(--t-13); font-weight: 400; }
+.pz-tabela td { color: var(--texto); }
+.pz-tabela td.pz-mudo { color: var(--texto-3); font-size: var(--t-13); }
+.pz-tabela tbody tr:last-child th, .pz-tabela tbody tr:last-child td { border-bottom: 0; }
+.pz-parte { display: inline-block; width: 48px; height: 6px; margin-right: var(--e2); border-radius: var(--r-pill); background: var(--fundo-2); vertical-align: middle; overflow: hidden; }
+.pz-parte-barra { display: block; height: 100%; background: var(--acao); }
+
+/* ==================================================================
+   8. Ficha da reserva e folha do endereço
+   ================================================================== */
+.pz-ficha { display: flex; flex-direction: column; gap: var(--e3); }
+.pz-ficha-lista { margin: 0; display: flex; flex-direction: column; }
+.pz-ficha-linha { display: grid; grid-template-columns: 112px minmax(0, 1fr); gap: var(--e3); padding: var(--e2) 0; border-bottom: 1px solid var(--borda); }
+.pz-ficha-linha:last-child { border-bottom: 0; }
+.pz-ficha-linha dt { font-size: var(--t-13); color: var(--texto-2); }
+.pz-ficha-linha dd { margin: 0; font-size: var(--t-14); color: var(--texto); display: flex; flex-direction: column; gap: 2px; overflow-wrap: anywhere; }
+.pz-ficha-extra { font-size: var(--t-13); color: var(--texto-3); }
+.pz-ficha-nota { font-size: var(--t-13); color: var(--texto-3); margin: 0; }
+.pz-form-hmax { display: flex; flex-direction: column; gap: var(--e4); }
+.pz-form-hmax .pz-texto { margin: 0; }
+
+/* ==================================================================
+   9. Telas maiores
+   ================================================================== */
+@media (min-width: 640px) {
+  .pz-numeros { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+  .pz-numeros-6 { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .pz-minis { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+  .pz-legenda { grid-template-columns: auto auto; align-items: start; }
+  .pz-legenda-nota { grid-column: 1 / -1; }
+  .pz-selo { grid-template-columns: auto 1fr auto; align-items: center; }
+  .pz-selo-acao { grid-column: 3; grid-row: 1; margin-left: 0; }
+}
+@media (min-width: 1024px) {
+  /* base.css trava todo filho de #conteudo em 1040 px; o mapa de 30 dias pede mais, como a Visão geral. */
+  #conteudo:not(.sem-margem) > .pz { max-width: 1320px; }
+  .pz-painel-grade { display: grid; grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr); align-items: start; }
+  /* Com a lateral de 240 px, a área do conteúdo é estreita para seis números lado a lado e para o gráfico ao lado da
+     tabela Por canal: três números por linha e os dois blocos empilhados até a tela ficar larga. */
+  .pz-tabela-meses .pz-col-sec { display: none; }
+  .pz-grade { --pz-meio: 19px; }
+}
+@media (min-width: 1280px) {
+  .pz-tabela-meses .pz-col-sec { display: table-cell; }
+}
+@media (min-width: 1440px) {
+  .pz-numeros-6 { grid-template-columns: repeat(6, minmax(0, 1fr)); }
+}
+@media (min-width: 1680px) {
+  .pz-fat-grade { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); align-items: start; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .pz-lacunas-resumo::after, .pz-mais-resumo::after { transition: none; }
+}

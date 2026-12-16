@@ -264,9 +264,12 @@ export function difere(x, y) {
   return JSON.stringify(x === undefined ? null : x) !== JSON.stringify(y === undefined ? null : y);
 }
 
-/** Classe de cor do veículo, 'carro-1' a 'carro-5' (indiceCor fora da faixa cai em 1). @param {{indiceCor?:number}|null} veiculo @returns {string} */
+/** Quantas cores de carro existem nos tokens (--carro-1 a --carro-7). */
+export const CORES_CARRO = 7;
+
+/** Classe de cor do veículo, 'carro-1' a 'carro-7' (indiceCor fora da faixa cai em 1). @param {{indiceCor?:number}|null} veiculo @returns {string} */
 export function classeCarro(veiculo) {
-  const n = veiculo && Number(veiculo.indiceCor) >= 1 && Number(veiculo.indiceCor) <= 5 ? Number(veiculo.indiceCor) : 1;
+  const n = veiculo && Number(veiculo.indiceCor) >= 1 && Number(veiculo.indiceCor) <= CORES_CARRO ? Number(veiculo.indiceCor) : 1;
   return 'carro-' + n;
 }
 
