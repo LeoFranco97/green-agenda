@@ -1017,11 +1017,11 @@ function listaAlternativaHTML(modelo, linhas, porCarro, foco) {
       const onde = [dados.nomeDoCliente(a), local[0] ? local[0] + (local.length > 1 ? ' e mais ' + (local.length - 1) : '') : ''].filter(Boolean).join(', ');
       return '<tr' + (casaNoFoco(item, foco) ? '' : ' class="geral-fora"') + '>' +
         (i === 0 ? '<th scope="rowgroup" rowspan="' + itens.length + '">' + esc(nome) + '</th>' : '') +
-        '<td>' + esc(maiusculaInicial(quandoTextoDe(item))) + '</td>' +
+        '<td class="geral-lista-quando">' + esc(maiusculaInicial(quandoTextoDe(item))) + '</td>' +
         '<td><button type="button" class="geral-link" id="geral-l-' + esc(linha.chave) + '-' + esc(item.id) + '" data-acao="geral-abrir" data-id="' + esc(item.id) + '">' + esc((item.ehCarona ? 'Carona: ' : '') + dados.nomeDoServico(a)) + '</button></td>' +
         '<td>' + esc(onde || 'Sem cliente') + '</td>' +
         '<td>' + esc(porCarro ? (item.equipeTexto || equipeTextoDe(item) || 'Sem equipe') : (maiusculaInicial(dados.nomeDoCarro(item.a)) || 'Sem carro')) + '</td>' +
-        '<td><span class="geral-lista-status ' + classesDaPintura(item) + '">' + marcaDoItem(item) + esc(maiusculaInicial(estadoTextoDe(item))) + '</span></td></tr>';
+        '<td class="geral-lista-estado"><span class="geral-lista-status ' + classesDaPintura(item) + '">' + marcaDoItem(item) + esc(maiusculaInicial(estadoTextoDe(item))) + '</span></td></tr>';
     }).join('');
   }).join('');
   return '<div class="geral-lista-rolagem"><table class="geral-tabela geral-lista">' +
@@ -1526,7 +1526,12 @@ function graficoCargaHTML(semana, estado, filtro) {
   const carga = semana.carga;
   const escala = Math.max(60, ...carga.map((c) => Math.max(c.totalMin, c.jornadaMin)));
   const pct = (m) => Math.round((m / escala) * 10000) / 100;
-  const visiveis = estado.todosG2 ? carga : carga.slice(0, 8);
+  let visiveis = estado.todosG2 ? carga : carga.slice(0, 8);
+  /* Com pessoa filtrada, a linha dela aparece mesmo fora das oito primeiras: é ela que ganha o destaque. */
+  if (!estado.todosG2 && filtro.pessoaId && !visiveis.some((c) => c.pessoa.id === filtro.pessoaId)) {
+    const dela = carga.find((c) => c.pessoa.id === filtro.pessoaId);
+    if (dela) visiveis = visiveis.concat(dela);
+  }
   const linhas = visiveis.map((c) => {
     const nome = dados.nomeNaEquipe(c.pessoa);
     const frase = nome + ': ' + horasDe(c.totalMin) + ' agendadas na semana, ' + horasDe(c.feitoMin) + ' feitas e ' + horasDe(c.fazerMin) + ' a fazer, em ' + util.plural(c.servicos, 'serviço', 'serviços') +
@@ -1560,7 +1565,8 @@ function graficoCargaHTML(semana, estado, filtro) {
 /** G4. Qual carro sobra e qual falta? Uma tabela de verdade: carros nas linhas, dias nas colunas, o número sempre escrito. */
 function graficoFrotaHTML(semana) {
   const dias = semana.dias;
-  const cab = dias.map((d) => '<th scope="col" class="' + (d === semana.hoje ? 'geral-g4-hoje' : '') + '">' + esc(diaCurtoDaSemana(d)) + '</th>').join('');
+  /* No celular a coluna do dia tem cerca de 40 px: o rótulo quebra em duas linhas ("seg" em cima, "14" embaixo). */
+  const cab = dias.map((d) => '<th scope="col" class="' + (d === semana.hoje ? 'geral-g4-hoje' : '') + '">' + esc(diaCurtoDaSemana(d)).replace(' ', ' <br class="geral-g4-quebra">') + '</th>').join('');
   const corpo = semana.frota.map((f) => {
     const nome = nomeDoVeiculo(f.veiculo);
     const celulas = f.dias.map((c) => {
@@ -1571,7 +1577,8 @@ function graficoFrotaHTML(semana) {
         (c.fora ? 'fora' : c.n ? String(c.n) : '<i class="geral-g4-ponto" aria-hidden="true"></i>') +
         (c.caronas ? '<i class="geral-g4-carona" aria-hidden="true"></i>' : '') + '</button></td>';
     }).join('');
-    return '<tr><th scope="row">' + ui.chipCarro(f.veiculo, { pequeno: true }) + '</th>' + celulas + '<td class="geral-g4-total">' + f.total + '</td></tr>';
+    return '<tr><th scope="row">' + ui.chipCarro(f.veiculo, { pequeno: true }) + '<small class="geral-g4-soma" aria-hidden="true">' + f.total + ' na semana</small></th>' + celulas +
+      '<td class="geral-g4-total">' + f.total + '</td></tr>';
   }).join('');
   return '<figure class="geral-g geral-g4" aria-label="Uso da frota na semana">' +
     cabecalhoDoGrafico('Qual carro sobra e qual falta?', 'Serviços de cada carro por dia da semana.') +
@@ -1759,6 +1766,10 @@ export function telaVisao(ctx) {
     estadoTela.agoraTodos = false;
     estadoTela.rolagemX = null;
   }
+  /* Chegando de outra tela (Hoje, Carros, Conta), vale de novo a rolagem inicial: no celular o fio do agora volta a
+     ficar à vista, em vez de a linha do tempo abrir onde tinha ficado horas antes. Voltando do detalhe de um serviço,
+     não: ali a pessoa quer cair no mesmo lugar. */
+  if (telaNova && !vindoDoDetalhe) estadoTela.rolagemX = null;
   const estado = estadoVisao(u);
   const filtro = { pessoaId: estadoTela.pessoaId, foco: estadoTela.foco };
   const agoraMs = Date.now();

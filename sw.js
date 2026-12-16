@@ -13,8 +13,12 @@
    Nunca devolve index.html para requisição que não seja de navegação.
    VERSAO é escrita à mão a cada deploy. */
 
-const VERSAO = 'green-agenda-v13';
-/* -v13 desde 15/12/2026: segunda publicação da Visão geral no mesmo dia, depois
+const VERSAO = 'green-agenda-v14';
+/* -v14 desde 15/12/2026: revisão da Visão geral pelos critérios de aceite
+   (nome em duas linhas na coluna colada, rolagem inicial ao voltar para a
+   tela, frota inteira no celular, tabelas sem quebra de valor). Nenhum
+   arquivo novo no pré-cache.
+   -v13 desde 15/12/2026: segunda publicação da Visão geral no mesmo dia, depois
    de ver a tela com os dados do dono: rótulo ancorado pela direita com limite
    de largura e linha de apoio dos números em duas linhas abaixo de 1280 px.
    Nenhum arquivo novo no pré-cache.

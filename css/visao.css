@@ -905,7 +905,7 @@
   align-items: center;
   gap: var(--e2);
   min-width: 0;
-  padding: 0 var(--e2) 0 var(--e4);
+  padding: 0 var(--e1) 0 var(--e4);
   border: 0;
   border-radius: 0;
   background: var(--card);
@@ -918,13 +918,18 @@ button.geral-tl-nome { cursor: pointer; }
 button.geral-tl-nome:hover { background: var(--fundo); }
 button.geral-tl-nome[aria-pressed="true"] { background: var(--oliva-suave); color: var(--acao); }
 button.geral-tl-nome:focus-visible { outline-offset: -2px; }
+/* O nome quebra em até duas linhas antes de ganhar reticências: na coluna
+   estreita do celular, "João Marcelo" e "João Vitor" cortados viravam os dois
+   "João ...", e a linha deixava de dizer de quem é. */
 .geral-tl-nome-txt {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
   min-width: 0;
   font-size: var(--t-13);
   font-weight: 600;
-  white-space: nowrap;
+  line-height: 15px;
   overflow: hidden;
-  text-overflow: ellipsis;
 }
 .geral-tl-nome small { font-size: var(--t-12); color: var(--texto-3); }
 .geral-tl-nome-carro {
@@ -1083,7 +1088,7 @@ button.geral-tl-nome:focus-visible { outline-offset: -2px; }
   font-weight: 600;
   line-height: 1;
 }
-.geral-fita .geral-b-num { width: 14px; height: 14px; font-size: 10px; }
+.geral-fita .geral-b-num { width: 16px; height: 16px; margin: -1px 0; }
 /* O texto do não realizado fica sobre uma plaquinha, para a hachura não passar por trás da letra. */
 .geral-bloco.geral-p-nao_realizado .geral-b-txt { padding: 0 3px; border-radius: 2px; background: var(--erro-suave); }
 /* O que cabe no rótulo, pela largura da barra. O que não cabe está na dica e no aria-label. */
@@ -1227,6 +1232,8 @@ button.geral-tl-nome:focus-visible { outline-offset: -2px; }
 .geral-lista tbody th { padding-top: 12px; }
 .geral-lista td { height: 40px; }
 .geral-lista-vazio { color: var(--texto-3); }
+.geral-lista-quando { white-space: nowrap; }
+.geral-lista-estado { min-width: 132px; }
 .geral-lista-status {
   display: inline-flex;
   align-items: center;
@@ -1252,17 +1259,17 @@ button.geral-tl-nome:focus-visible { outline-offset: -2px; }
   background: var(--card);
   box-shadow: 1px 0 0 var(--borda);
 }
-.geral-mz-nome { height: 44px; padding: 0 var(--e2) 0 var(--e4) !important; }
+.geral-mz-nome { height: 44px; padding: 0 var(--e1) 0 var(--e4) !important; }
 .geral-mz-nome > .geral-tl-nome-txt, .geral-mz-nome > .geral-avatar-vazio { display: inline-block; vertical-align: middle; }
 .geral-mz-nome > .geral-avatar-vazio { margin-right: var(--e2); }
 .geral-mz-pessoa {
   display: flex;
   align-items: center;
   gap: var(--e2);
-  width: calc(100% + var(--e2) + var(--e4));
+  width: calc(100% + var(--e1) + var(--e4));
   height: 44px;
-  margin: 0 calc(-1 * var(--e2)) 0 calc(-1 * var(--e4));
-  padding: 0 var(--e2) 0 var(--e4);
+  margin: 0 calc(-1 * var(--e1)) 0 calc(-1 * var(--e4));
+  padding: 0 var(--e1) 0 var(--e4);
   border: 0;
   border-radius: 0;
   background: none;
@@ -1419,6 +1426,11 @@ thead .geral-mz-total { font-size: var(--t-12); font-weight: 400 !important; col
 }
 .geral-g-tabela .geral-lista-rolagem { margin-top: var(--e1); }
 .geral-g-tabela td, .geral-g-tabela thead th:not(:first-child) { text-align: right; }
+/* Valor curto não quebra ("5 h 30" virava duas linhas) e a primeira coluna
+   nasce na mesma vertical do título do gráfico. */
+.geral-g-tabela th, .geral-g-tabela td { padding-left: var(--e2); padding-right: var(--e2); white-space: nowrap; }
+.geral-g-tabela th:first-child, .geral-g-tabela td:first-child { padding-left: 0; }
+.geral-g-tabela .geral-lista-rolagem { border-top: 0; }
 
 /* G1: uma coluna por dia. A pilha cresce de baixo para cima: concluído, em
    andamento, a realizar, ficou aberto, não realizado. */
@@ -1566,6 +1578,7 @@ thead .geral-mz-total { font-size: var(--t-12); font-weight: 400 !important; col
 .geral-g4-tabela td.geral-g4-total { padding-right: var(--e1); font-weight: 600; }
 .geral-g4-tabela .chip { height: 24px; padding: 0 8px 0 4px; }
 .geral-g4-tabela .chip .inicial { width: 18px; height: 18px; font-size: var(--t-12); }
+.geral-g4-soma, .geral-g4-quebra { display: none; }
 .geral-g4-cel { padding: 0; }
 .geral-g4-cel button {
   position: relative;
@@ -1672,7 +1685,10 @@ thead .geral-mz-total { font-size: var(--t-12); font-weight: 400 !important; col
   .geral-data-rotulo { height: 44px; }
 }
 @media (max-width: 719px) {
-  .geral { --geral-col: 104px; --geral-raia: 44px; padding-top: 0; }
+  /* 112 px, e não os 104 da direção: com o avatar de 28 e o mesmo recuo de
+     12 do título de grupo sobram 62 px de texto, o que deixa "Cleibiane"
+     inteiro e quebra "João Marcelo" em duas linhas em vez de cortar. */
+  .geral { --geral-col: 112px; --geral-raia: 44px; padding-top: 0; }
   /* Uma linha só, com rolagem horizontal própria; as setas saem e entra o
      quinto botão, "Outro dia". */
   .geral > .geral-controles {
@@ -1704,7 +1720,7 @@ thead .geral-mz-total { font-size: var(--t-12); font-weight: 400 !important; col
   .geral-numero:nth-child(odd)[aria-pressed="true"]::after { left: 0; }
 
   /* Linha do tempo no celular: 56 px por hora, largura fixa, rolagem
-     horizontal só dela, coluna de nomes de 104 px colada à esquerda e raia
+     horizontal só dela, coluna de nomes de 112 px colada à esquerda e raia
      de 44 px (a área de toque), com 32 px de bloco visível. */
   .geral-tl-cab { flex-wrap: wrap; row-gap: 0; padding: var(--e2) var(--e3) var(--e3); }
   .geral-tl-titulo { flex: 1 1 60%; min-height: 36px; align-items: center; flex-wrap: wrap; column-gap: var(--e2); row-gap: 0; }
@@ -1719,7 +1735,7 @@ thead .geral-mz-total { font-size: var(--t-12); font-weight: 400 !important; col
   }
   .geral-legenda::-webkit-scrollbar { display: none; }
   .geral-tl-grade { width: calc(var(--geral-col) + var(--horas) * 56px + 4px); min-width: 0; }
-  .geral-tl-nome { padding: 0 6px 0 var(--e3); gap: 6px; }
+  .geral-tl-nome { padding: 0 var(--e1) 0 var(--e3); gap: 6px; }
   .geral-tl-grupo span { padding: 0 var(--e3); }
   .geral-tl-trilho { margin: 2px 4px 1px 0; }
   .geral-tl-fora { top: -2px; bottom: -2px; }
@@ -1744,8 +1760,8 @@ thead .geral-mz-total { font-size: var(--t-12); font-weight: 400 !important; col
   .geral-pend-grupo .geral-pend-item { min-height: 44px; }
   .geral-mais, .geral-bloco-rodape .geral-link, .geral-marcado .geral-link, .geral-pend-rodape .geral-link { min-height: 44px; }
   .geral-mz { width: calc(var(--geral-col) + var(--dias) * 72px + 48px); }
-  .geral-mz-nome { padding: 0 6px 0 var(--e3) !important; }
-  .geral-mz-pessoa { width: calc(100% + 6px + var(--e3)); margin: 0 -6px 0 calc(-1 * var(--e3)); padding: 0 6px 0 var(--e3); gap: 6px; }
+  .geral-mz-nome { padding: 0 var(--e1) 0 var(--e3) !important; }
+  .geral-mz-pessoa { width: calc(100% + var(--e1) + var(--e3)); margin: 0 calc(-1 * var(--e1)) 0 calc(-1 * var(--e3)); padding: 0 var(--e1) 0 var(--e3); gap: 6px; }
   .geral-mz-dia button { height: 44px; }
   .geral-mz-total { width: 48px; }
   .geral-mz-grupo span { padding: 0 var(--e3); }
@@ -1769,11 +1785,16 @@ thead .geral-mz-total { font-size: var(--t-12); font-weight: 400 !important; col
   .geral-g1-cols { gap: 2px; }
   .geral-g1-col { padding: 0 2px; grid-template-rows: 20px 140px 34px; }
   .geral-g2-linha { grid-template-columns: 24px 84px minmax(0, 1fr) 56px; min-height: 44px; }
-  /* Célula de 44 por 44: com seis dias a tabela passa um pouco da tela e rola dentro dela mesma. */
-  .geral-g4-tabela { min-width: calc(84px + 36px + var(--dias, 6) * 46px + 4px); }
+  /* A semana de seis dias cabe inteira na tela, sem rolar de lado: a coluna
+     Total sai e a soma vai para baixo do nome do carro ("11 na semana"). Só
+     a semana com domingo (sete colunas) rola dentro dela mesma. */
+  .geral-g4-tabela[style*="--dias:7"] { min-width: calc(84px + 7 * 46px + 2px); }
   .geral-g4-cel button { height: 44px; }
   .geral-g4-tabela thead th:first-child, .geral-g4-tabela tbody th { width: 84px; }
-  .geral-g4-tabela th.geral-g4-total, .geral-g4-tabela td.geral-g4-total { width: 36px; }
+  .geral-g4-tabela th.geral-g4-total, .geral-g4-tabela td.geral-g4-total { display: none; }
+  .geral-g4-tabela thead th { height: 36px; padding: 0 0 2px; line-height: 14px; vertical-align: bottom; }
+  .geral-g4-quebra { display: inline; }
+  .geral-g4-soma { display: block; margin-top: 1px; font-size: var(--t-12); color: var(--texto-3); white-space: nowrap; }
   .geral-g5-linha { grid-template-columns: 132px minmax(0, 1fr) 28px; min-height: 44px; }
   .geral-g5-rot { white-space: normal; line-height: 1.25; }
   .geral-g-tabela summary { min-height: 44px; }
